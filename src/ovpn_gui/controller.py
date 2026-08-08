@@ -403,10 +403,10 @@ class ConnectionManager(QObject):
         ))
 
     def _import_sync(self, path: str, name: str) -> None:
-        # config-import с тем же именем плодит дубликаты, remove --config падает на
-        # дублях -> удаляем копии по пути, затем импортируем (замена, как в Windows GUI).
+        # config-import с тем же именем плодит дубликаты -> удаляем копии по пути
+        # (D-Bus Remove надёжнее CLI --config-path), затем импортируем (замена).
         for p in self._lookup_config_paths(name):
-            self._cli.remove_config_by_path(p)
+            self._remove_config_path_sync(p)
         self._cli.import_config(path, name)
 
     def remove_config(self, name: str) -> None:
@@ -419,7 +419,11 @@ class ConnectionManager(QObject):
 
     def _remove_sync(self, name: str) -> None:
         for p in self._lookup_config_paths(name):
-            self._cli.remove_config_by_path(p)
+            self._remove_config_path_sync(p)
+
+    def _remove_config_path_sync(self, path: str) -> None:
+        fut = self._thread.submit(self._cfg.remove(path))
+        fut.result(timeout=10)
 
     def _lookup_config_paths(self, name: str) -> list[str]:
         fut = self._thread.submit(self._cfg.lookup(name))

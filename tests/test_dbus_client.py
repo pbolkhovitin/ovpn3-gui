@@ -72,6 +72,9 @@ class FakeIface:
     async def call_resume(self):
         self.calls.append(("resume",))
 
+    async def call_remove(self):
+        self.calls.append(("remove",))
+
 
 class FakeIntro:
     def __init__(self, names):
@@ -158,3 +161,12 @@ def test_session_control(client):
     assert [c[0] for c in client._bus.iface("/s/1").calls] == [
         "connect", "disconnect", "restart", "pause", "resume",
     ]
+
+
+def test_config_remove_uses_dbus():
+    from ovpn_gui.dbus_client import ConfigDBusClient
+
+    bus = FakeBus()
+    cfg = ConfigDBusClient(bus)
+    asyncio.run(cfg.remove("/net/openvpn/v3/configuration/1"))
+    assert bus.iface("/net/openvpn/v3/configuration/1").calls == [("remove",)]

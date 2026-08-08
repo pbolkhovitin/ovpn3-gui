@@ -168,3 +168,11 @@ class ConfigDBusClient:
 
     async def fetch_all(self) -> list[str]:
         return await (await self._manager_iface()).call_fetch_available_configs()
+
+    async def remove(self, path: str) -> None:
+        """Удаление конфига через D-Bus Remove (надёжнее, чем CLI --config-path)."""
+        proxy = self._bus.get_proxy_object(
+            CFG_BUS_NAME, path, await self._bus.introspect(CFG_BUS_NAME, path)
+        )
+        iface = proxy.get_interface(CFG_BUS_NAME)
+        await iface.call_remove()

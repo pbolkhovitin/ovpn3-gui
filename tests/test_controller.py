@@ -55,9 +55,13 @@ class FakeSessionClient:
 class FakeConfigClient:
     def __init__(self, paths=None):
         self.paths = paths or []
+        self.removed = []
 
     async def lookup(self, name):
         return self.paths
+
+    async def remove(self, path):
+        self.removed.append(path)
 
 
 class FakeAuth(QObject):
@@ -228,15 +232,11 @@ def test_connected_emits_device(manager):
 
 def test_import_replaces_duplicates(manager):
     manager._cfg = FakeConfigClient(paths=["/cfg/1", "/cfg/2"])
-    removed = []
 
     class Cli:
-        def remove_config_by_path(self, p):
-            removed.append(p)
-
         def import_config(self, path, name):
             pass
 
     manager._cli = Cli()
     manager._import_sync("/tmp/a.ovpn", "cfg")
-    assert removed == ["/cfg/1", "/cfg/2"]
+    assert manager._cfg.removed == ["/cfg/1", "/cfg/2"]
