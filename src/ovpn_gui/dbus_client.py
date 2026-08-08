@@ -5,6 +5,9 @@ from dataclasses import dataclass
 BUS_NAME = "net.openvpn.v3.sessions"
 MGR_PATH = "/net/openvpn/v3/sessions"
 
+CFG_BUS_NAME = "net.openvpn.v3.configuration"
+CFG_MGR_PATH = "/net/openvpn/v3/configuration"
+
 # minor-коды статуса при major=2 (Connection) — openvpn3-linux src/dbus/constants.hpp.
 # Проверено эмпирически: (2,4)=нужны креды, (2,6)=CONNECTING, (2,7)=CONNECTED.
 MINOR_AUTH = 4            # CFG_REQUIRE_USER
@@ -116,3 +119,22 @@ class OpenVPN3SessionClient:
 
     async def resume(self, session_path: str) -> None:
         await (await self._session_iface(session_path)).call_resume()
+
+
+class ConfigDBusClient:
+    """D-Bus net.openvpn.v3.configuration: поиск путей конфигов по имени."""
+
+    def __init__(self, bus):
+        self._bus = bus
+
+    async def _manager_iface(self):
+        proxy = self._bus.get_proxy_object(
+            CFG_BUS_NAME, CFG_MGR_PATH, await self._bus.introspect(CFG_BUS_NAME, CFG_MGR_PATH)
+        )
+        return proxy.get_interface(CFG_BUS_NAME)
+
+    async def lookup(self, name: str) -> list[str]:
+        return await (await self._manager_iface()).call_lookup_config_name(name)
+
+    async def fetch_all(self) -> list[str]:
+        return await (await self._manager_iface()).call_fetch_available_configs()

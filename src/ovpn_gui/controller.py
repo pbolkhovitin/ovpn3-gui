@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+import logging
+import traceback
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+
+from . import dbus_client as dbc
+from .auth import AuthController
+from .cli import OpenVPN3Cli
+from .models import ConfigInfo, ConnectionState
+
+log = logging.getLogger(__name__)
+
+# minor (major=2 Connection) -> ConnectionState
+_MINOR_TO_STATE = {
+    dbc.MINOR_AUTH: ConnectionState.AUTH_REQUIRED,
+    dbc.MINOR_INIT: ConnectionState.CONNECTING,
+    dbc.MINOR_CONNECTING: ConnectionState.CONNECTING,
+    dbc.MINOR_RECONNECTING: ConnectionState.CONNECTING,
+    dbc.MINOR_RESUMING: ConnectionState.CONNECTING,
+    dbc.MINOR_CONNECTED: ConnectionState.CONNECTED,
+    dbc.MINOR_DISCONNECTING: ConnectionState.DISCONNECTING,
+    dbc.MINOR_DISCONNECTED: ConnectionState.DISCONNECTED,
+    dbc.MINOR_PAUSED: ConnectionState.DISCONNECTED,
+    dbc.MINOR_FAILED: ConnectionState.ERROR,
+    dbc.MINOR_AUTH_FAILED: ConnectionState.ERROR,
+}
+
+_NOTIFY_TRANSITIONS = {
+    ConnectionState.CONNECTED: ("Подключено", "VPN-подключение установлено"),
+    ConnectionState.DISCONNECTED: ("Отключено", "VPN-подключение завершено"),
+    ConnectionState.ERROR: ("Ошибка", "VPN-подключение завершилось ошибкой"),
+    ConnectionState.AUTH_REQUIRED: ("Требуется авторизация", "Введите учётные данные"),
+}
+
+
+class _Closure(QRunnable):
+    """Запуск блокирующей функции в QThreadPool; результат/ошибка через сигналы."""
+
+    def __init__(self, fn, done, fail):
+        super().__init__()
+        self._fn, self._done, self._fail = fn, done, fail
+
+    def run(self):
+        try:
+            result = self._fn()
+        except Exception as e:  # noqa: BLE001
+            log.warning("background op failed: %s", e)
+            traceback.print_exc()
+            self._fail(e)
+            return
+        self._done(result)
+
+
+class ConnectionManager(QObject):
+    """Конечный автомат подключений (весь внутренний стейт — только в GUI-потоке).
+
+    Сессии: D-Bus (NewTunnel/Connect/Disconnect, опрос status раз в 1с). Конфиги:
+    CLI (import/remove/list) в QThreadPool. Воркер-потоки эмитят внутренние
+    сигналы; мутации выполняются в слотах GUI-потока.
+    """
+
+    stateChanged = Signal(str, object)      # (config_name, ConnectionState)
+    statsUpdated = Signal(str, dict)        # (config_name, stats)
+    authRequired = Signal(object)           # AuthRequest
+    configListChanged = Signal(list)        # list[ConfigInfo]
+    notify = Signal(str, str, object)       # title, body, tray_role
+    error = Signal(str)                     # user-facing error
+
+    # внутренние сигналы воркеров (queued -> GUI-поток)
+    _statusRx = Signal(str, int, int)       # name, major, minor
+    _statsRx = Signal(str, dict)
+    _connectRx = Signal(str, bool, str, str)  # name, ok, err, session_path
+    _disconnectRx = Signal(str, bool)
+    _controlRx = Signal(str, bool, str)     # name, ok, error
+    _configsRx = Signal(list)
+    _configFailRx = Signal(str)
+
+    def __init__(
+        self,
+        cli: OpenVPN3Cli,
+        session_client: dbc.OpenVPN3SessionClient,
+        config_client: dbc.ConfigDBusClient,
+        thread,
+        auth: AuthController,
+        parent: QObject | None = None,
+    ):
+        super().__init__(parent)
+        self._cli = cli
+        self._dbus = session_client
+        self._cfg = config_client
+        self._thread = thread
+        self._auth = auth
+
+        self._configs: dict[str, ConfigInfo] = {}
+        self._sessions: dict[str, str] = {}      # config_name -> session_path
+        self._states: dict[str, ConnectionState] = {}
+        self._pending_disconnect: set[str] = set()
+
+        self._pool = QThreadPool.globalInstance()
+
+        self._status_timer = QTimer(self)
+        self._status_timer.setInterval(1_000)
+        self._status_timer.timeout.connect(self.poll_status)
+        self._status_timer.start()
+
+        self._stats_timer = QTimer(self)
+        self._stats_timer.setInterval(5_000)
+        self._stats_timer.timeout.connect(self.poll_stats)
+        self._stats_timer.start()
+
+        self._statusRx.connect(self._on_status)
+        self._statsRx.connect(self._emit_stats)
+        self._connectRx.connect(self._on_connect_done)
+        self._disconnectRx.connect(self._on_disconnect_done)
+        self._controlRx.connect(self._on_control_done)
+        self._configsRx.connect(self._on_configs)
+        self._configFailRx.connect(lambda msg: self.error.emit(msg))
+        self._auth.authSubmitted.connect(self._on_auth_submitted)
+
+    # ---- статус ----
+    def state(self, name: str) -> ConnectionState:
+        return self._states.get(name, ConnectionState.DISCONNECTED)
+
+    def poll_status(self) -> None:
+        for name, path in list(self._sessions.items()):
+            fut = self._thread.submit(self._dbus.get_status(path))
+            fut.add_done_callback(lambda f, n=name: self._cb_status(n, f))
+
+    def _cb_status(self, name: str, future) -> None:
+        try:
+            major, minor, _msg = future.result()
+        except Exception as e:  # noqa: BLE001
+            log.warning("status poll failed for %s: %s", name, e)
+            return
+        self._statusRx.emit(name, major, minor)
+
+    def _on_status(self, name: str, major: int, minor: int) -> None:
+        new = _MINOR_TO_STATE.get(minor) if major == 2 else ConnectionState.ERROR
+        if new is None:
+            return
+        if new == self._states.get(name):
+            return
+        self._states[name] = new
+        self.stateChanged.emit(name, new)
+        if name in self._pending_disconnect and new in (
+            ConnectionState.DISCONNECTED, ConnectionState.ERROR,
+        ):
+            self._pending_disconnect.discard(name)
+        notify = _NOTIFY_TRANSITIONS.get(new)
+        if notify:
+            self.notify.emit(notify[0], f"{name}: {notify[1]}", "Message")
+        if new == ConnectionState.AUTH_REQUIRED:
+            path = self._sessions.get(name, "")
+            self._auth.fetch(path, name)
+
+    def poll_stats(self) -> None:
+        for name, path in list(self._sessions.items()):
+            if self._states.get(name) is not ConnectionState.CONNECTED:
+                continue
+            fut = self._thread.submit(self._dbus.get_stats(path))
+            fut.add_done_callback(lambda f, n=name: self._cb_stats(n, f))
+
+    def _cb_stats(self, name: str, future) -> None:
+        try:
+            stats = future.result()
+        except Exception as e:  # noqa: BLE001
+            log.warning("stats poll failed for %s: %s", name, e)
+            return
+        self._statsRx.emit(name, stats)
+
+    def _emit_stats(self, name: str, stats: dict) -> None:
+        self.statsUpdated.emit(name, stats)
+
+    # ---- сессии ----
+    def connect(self, name: str) -> None:
+        if name in self._sessions:
+            return
+        fut = self._thread.submit(self._connect_coro(name))
+        fut.add_done_callback(lambda f: self._cb_connect(name, f))
+
+    async def _connect_coro(self, name: str) -> str:
+        paths = await self._cfg.lookup(name)
+        if not paths:
+            raise RuntimeError(f"Конфиг «{name}» не найден")
+        return await self._dbus.new_tunnel(paths[0])
+
+    def _cb_connect(self, name: str, future) -> None:
+        try:
+            path = future.result()
+            ok, err = True, ""
+        except Exception as e:  # noqa: BLE001
+            ok, err = False, str(e)
+            path = ""
+        self._connectRx.emit(name, ok, err, path)
+
+    def _on_connect_done(self, name: str, ok: bool, err: str, path: str) -> None:
+        if not ok:
+            self.error.emit(f"Не удалось подключить «{name}»: {err}")
+            return
+        self._sessions[name] = path
+        self._states[name] = ConnectionState.CONNECTING
+        self.stateChanged.emit(name, ConnectionState.CONNECTING)
+
+    def disconnect(self, name: str) -> None:
+        path = self._sessions.get(name)
+        if path is None:
+            return
+        self._pending_disconnect.add(name)
+        fut = self._thread.submit(self._dbus.disconnect(path))
+        fut.add_done_callback(lambda f: self._cb_disconnect(name, f))
+
+    def _cb_disconnect(self, name: str, future) -> None:
+        ok = future.exception() is None
+        self._disconnectRx.emit(name, ok)
+
+    def _on_disconnect_done(self, name: str, ok: bool) -> None:
+        if not ok:
+            self._pending_disconnect.discard(name)
+            self.error.emit(f"Не удалось отключить «{name}»")
+
+    def restart(self, name: str) -> None:
+        path = self._sessions.get(name)
+        if path is None:
+            return
+        fut = self._thread.submit(self._dbus.restart(path))
+        fut.add_done_callback(lambda f: self._cb_control(name, f))
+
+    def _cb_control(self, name: str, future) -> None:
+        ok = future.exception() is None
+        self._controlRx.emit(name, ok, str(future.exception()) if future.exception() else "")
+
+    def _on_control_done(self, name: str, ok: bool, err: str) -> None:
+        if not ok:
+            self.error.emit(f"Ошибка при рестарте «{name}»: {err}")
+
+    # ---- auth ----
+    def _on_auth_submitted(self, _session_path: str, ok: bool) -> None:
+        if not ok:
+            self.error.emit("Не удалось отправить учётные данные")
+
+    # ---- конфиги (CLI в QThreadPool) ----
+    def refresh_configs(self) -> None:
+        self._pool.start(_Closure(
+            self._cli.list_configs,
+            lambda cfgs: self._configsRx.emit(cfgs),
+            lambda e: self._configFailRx.emit(f"Не удалось получить список конфигов: {e}"),
+        ))
+
+    def _on_configs(self, cfgs: list[ConfigInfo]) -> None:
+        self._configs = {c.name: c for c in cfgs}
+        for name in list(self._sessions):
+            if name not in self._configs:
+                self._sessions.pop(name)
+                self._states.pop(name, None)
+                self._pending_disconnect.discard(name)
+        self.configListChanged.emit(cfgs)
+
+    def import_config(self, path: str, name: str) -> None:
+        self._pool.start(_Closure(
+            lambda: self._import_sync(path, name),
+            lambda _: self._configsRx.emit(self._cli.list_configs()),
+            lambda e: self._configFailRx.emit(f"Импорт «{name}» не удался: {e}"),
+        ))
+
+    def _import_sync(self, path: str, name: str) -> None:
+        # config-import с тем же именем плодит дубликаты, remove --config падает на
+        # дублях -> удаляем копии по пути, затем импортируем (замена, как в Windows GUI).
+        for p in self._lookup_config_paths(name):
+            self._cli.remove_config_by_path(p)
+        self._cli.import_config(path, name)
+
+    def remove_config(self, name: str) -> None:
+        self._pool.start(_Closure(
+            lambda: self._remove_sync(name),
+            lambda _: self._configsRx.emit(self._cli.list_configs()),
+            lambda e: self._configFailRx.emit(f"Удаление «{name}» не удалось: {e}"),
+        ))
+
+    def _remove_sync(self, name: str) -> None:
+        for p in self._lookup_config_paths(name):
+            self._cli.remove_config_by_path(p)
+
+    def _lookup_config_paths(self, name: str) -> list[str]:
+        fut = self._thread.submit(self._cfg.lookup(name))
+        return fut.result(timeout=10)
+
+    def session_path(self, name: str) -> str | None:
+        return self._sessions.get(name)

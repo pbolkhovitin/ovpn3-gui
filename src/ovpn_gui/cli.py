@@ -42,6 +42,9 @@ class OpenVPN3Cli:
     def remove_config(self, name: str) -> None:
         run_cmd(["config-remove", "--config", name, "--force"])
 
+    def remove_config_by_path(self, path: str) -> None:
+        run_cmd(["config-remove", "--config-path", path, "--force"])
+
     def list_configs(self) -> list[ConfigInfo]:
         out, _ = run_cmd(["configs-list"])
         return self._parse_configs(out)
