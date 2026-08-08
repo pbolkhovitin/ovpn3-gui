@@ -63,7 +63,6 @@ class ConnectionManager(QObject):
 
     stateChanged = Signal(str, object)      # (config_name, ConnectionState)
     statsUpdated = Signal(str, dict)        # (config_name, stats)
-    authRequired = Signal(object)           # AuthRequest
     configListChanged = Signal(list)        # list[ConfigInfo]
     notify = Signal(str, str, object)       # title, body, tray_role
     error = Signal(str)                     # user-facing error
@@ -74,6 +73,7 @@ class ConnectionManager(QObject):
     _connectRx = Signal(str, bool, str, str)  # name, ok, err, session_path
     _disconnectRx = Signal(str, bool)
     _controlRx = Signal(str, bool, str)     # name, ok, error
+    _sessionGoneRx = Signal(str)            # name
     _configsRx = Signal(list)
     _configFailRx = Signal(str)
 
@@ -115,6 +115,7 @@ class ConnectionManager(QObject):
         self._connectRx.connect(self._on_connect_done)
         self._disconnectRx.connect(self._on_disconnect_done)
         self._controlRx.connect(self._on_control_done)
+        self._sessionGoneRx.connect(self._on_session_gone)
         self._configsRx.connect(self._on_configs)
         self._configFailRx.connect(lambda msg: self.error.emit(msg))
         self._auth.authSubmitted.connect(self._on_auth_submitted)
@@ -132,9 +133,23 @@ class ConnectionManager(QObject):
         try:
             major, minor, _msg = future.result()
         except Exception as e:  # noqa: BLE001
-            log.warning("status poll failed for %s: %s", name, e)
+            text = str(e)
+            if "does not exist" in text or "not found" in text or "UnknownObject" in text:
+                self._sessionGoneRx.emit(name)  # сессия удалена (обрыв/ошибка)
+            else:
+                log.warning("status poll failed for %s: %s", name, e)
             return
         self._statusRx.emit(name, major, minor)
+
+    def _on_session_gone(self, name: str) -> None:
+        if name not in self._sessions:
+            return
+        self._sessions.pop(name, None)
+        self._pending_disconnect.discard(name)
+        if self._states.get(name) not in (None, ConnectionState.DISCONNECTED):
+            self._states[name] = ConnectionState.DISCONNECTED
+            self.stateChanged.emit(name, ConnectionState.DISCONNECTED)
+            self.notify.emit("Отключено", f"{name}: VPN-подключение завершено", "Message")
 
     def _on_status(self, name: str, major: int, minor: int) -> None:
         new = _MINOR_TO_STATE.get(minor) if major == 2 else ConnectionState.ERROR

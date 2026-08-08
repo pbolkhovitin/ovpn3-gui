@@ -86,7 +86,7 @@ class AppBundle:
         manager.error.connect(self.window.on_error)
 
         # auth-диалог
-        manager.authRequired.connect(self._show_auth_dialog)
+        self.auth.authRequired.connect(self._show_auth_dialog)
 
         self.tray.setVisible(QSystemTrayIcon.isSystemTrayAvailable())
         self._make_ipc_server()

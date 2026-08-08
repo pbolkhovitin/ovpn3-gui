@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 
 BUS_NAME = "net.openvpn.v3.sessions"
@@ -46,18 +47,29 @@ class OpenVPN3SessionClient:
 
     def __init__(self, bus):
         self._bus = bus
+        self._intro_cache: dict[str, object] = {}
+
+    async def _get_proxy(self, name: str, path: str, tries: int = 3):
+        intro = self._intro_cache.get(path)
+        for attempt in range(tries):
+            if intro is None or not any(i.name == name for i in intro.interfaces):
+                try:
+                    intro = await self._bus.introspect(name, path)
+                except Exception:
+                    intro = None
+                if intro is not None and any(i.name == name for i in intro.interfaces):
+                    self._intro_cache[path] = intro
+            if intro is not None and any(i.name == name for i in intro.interfaces):
+                return self._bus.get_proxy_object(name, path, intro)
+            if attempt < tries - 1:
+                await asyncio.sleep(0.3)
+        raise RuntimeError(f"Не удалось получить интерфейс {name} по пути {path}")
 
     async def _manager_iface(self):
-        proxy = self._bus.get_proxy_object(
-            BUS_NAME, MGR_PATH, await self._bus.introspect(BUS_NAME, MGR_PATH)
-        )
-        return proxy.get_interface(BUS_NAME)
+        return (await self._get_proxy(BUS_NAME, MGR_PATH)).get_interface(BUS_NAME)
 
     async def _session_iface(self, session_path: str):
-        proxy = self._bus.get_proxy_object(
-            BUS_NAME, session_path, await self._bus.introspect(BUS_NAME, session_path)
-        )
-        return proxy.get_interface(BUS_NAME)
+        return (await self._get_proxy(BUS_NAME, session_path)).get_interface(BUS_NAME)
 
     async def new_tunnel(self, config_path: str) -> str:
         iface = await self._manager_iface()
@@ -128,9 +140,8 @@ class ConfigDBusClient:
         self._bus = bus
 
     async def _manager_iface(self):
-        proxy = self._bus.get_proxy_object(
-            CFG_BUS_NAME, CFG_MGR_PATH, await self._bus.introspect(CFG_BUS_NAME, CFG_MGR_PATH)
-        )
+        intro = await self._bus.introspect(CFG_BUS_NAME, CFG_MGR_PATH)
+        proxy = self._bus.get_proxy_object(CFG_BUS_NAME, CFG_MGR_PATH, intro)
         return proxy.get_interface(CFG_BUS_NAME)
 
     async def lookup(self, name: str) -> list[str]:

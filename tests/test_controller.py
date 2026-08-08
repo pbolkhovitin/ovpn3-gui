@@ -131,6 +131,19 @@ def test_configs_removed_clears_session(manager):
     assert manager.state("old") is ConnectionState.DISCONNECTED
 
 
+def test_session_gone_emits_disconnected(manager):
+    manager._sessions["cfg"] = "/s/1"
+    manager._states["cfg"] = ConnectionState.CONNECTED
+    seen = []
+    notified = []
+    manager.stateChanged.connect(lambda n, s: seen.append((n, s)))
+    manager.notify.connect(lambda *a: notified.append(a))
+    manager._on_session_gone("cfg")
+    assert "cfg" not in manager._sessions
+    assert seen == [("cfg", ConnectionState.DISCONNECTED)]
+    assert notified
+
+
 def test_import_replaces_duplicates(manager):
     manager._cfg = FakeConfigClient(paths=["/cfg/1", "/cfg/2"])
     removed = []

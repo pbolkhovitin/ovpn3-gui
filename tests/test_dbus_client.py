@@ -73,6 +73,11 @@ class FakeIface:
         self.calls.append(("resume",))
 
 
+class FakeIntro:
+    def __init__(self, names):
+        self.interfaces = [type("I", (), {"name": n})() for n in names]
+
+
 class FakeProxy:
     def __init__(self, path):
         self._iface = FakeIface()
@@ -83,15 +88,15 @@ class FakeProxy:
 
 
 class FakeBus:
-    """Имитация dbus_next.aio.MessageBus: introspect() -> None, get_proxy_object() -> FakeProxy."""
+    """Имитация dbus_next.aio.MessageBus с корректной интроспекцией."""
 
     def __init__(self):
         self.proxies = {}
 
-    async def introspect(self, _name, path):
-        return None
+    async def introspect(self, name, _path):
+        return FakeIntro([name])
 
-    def get_proxy_object(self, _name, path, _introspection):
+    def get_proxy_object(self, name, path, _introspection):
         if path not in self.proxies:
             self.proxies[path] = FakeProxy(path)
         return self.proxies[path]
