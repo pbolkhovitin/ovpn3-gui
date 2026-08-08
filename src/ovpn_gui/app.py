@@ -18,7 +18,7 @@ from .controller import ConnectionManager
 from .notifications import Notifier
 from .ui.auth_dialog import AuthDialog
 from .ui.main_window import MainWindow
-from .ui.style import QSS
+from .ui.style import DARK, build_qss
 from .ui.tray import TrayIcon
 
 log = logging.getLogger("ovpn_gui")
@@ -191,7 +191,7 @@ def main() -> int:
     app.setApplicationName("ovpn3-gui")
     app.setOrganizationName("ovpn3-gui")
     app.setQuitOnLastWindowClosed(False)
-    app.setStyleSheet(QSS)
+    app.setStyleSheet(build_qss(DARK))
 
     dbus_thread = DbusThread()
     bundle = AppBundle(app, dbus_thread, autostart="--autostart" in argv)
