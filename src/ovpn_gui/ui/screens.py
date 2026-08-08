@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ..models import ConfigInfo, ConnectionState
 from .widgets import Card, PillButton, StatusDot
@@ -21,17 +32,82 @@ class Screen(QWidget):
 
 
 class HomeScreen(Screen):
-    """Заглушка-экран «Home»; расширяется в Task 4."""
+    """Экран Home (§3.1): URL/Cloud — заглушка (D6), Upload File — импорт .ovpn."""
 
     title = "Home"
     home = True
 
+    importRequested = Signal(str, str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        label = QLabel("Home")
-        label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(label)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(16)
+
+        card = Card()
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(16, 16, 16, 16)
+        card_layout.setSpacing(12)
+
+        intro = QLabel(
+            "Connect with <b>Server URL</b> or <b>Cloud ID</b> provided by your Admin"
+        )
+        intro.setWordWrap(True)
+        card_layout.addWidget(intro)
+
+        url_row = QHBoxLayout()
+        url_row.setSpacing(8)
+        globe = QLabel("🌐")
+        globe.setObjectName("muted")
+        url_row.addWidget(globe)
+        self._url_edit = QLineEdit()
+        self._url_edit.setPlaceholderText("Enter your URL or Cloud ID")
+        url_row.addWidget(self._url_edit, 1)
+        card_layout.addLayout(url_row)
+
+        self._continue_btn = QPushButton("Continue →")
+        self._continue_btn.clicked.connect(self._on_continue)
+        card_layout.addWidget(self._continue_btn)
+
+        self._message = QLabel("")
+        self._message.setObjectName("muted")
+        self._message.setWordWrap(True)
+        self._message.hide()
+        card_layout.addWidget(self._message)
+
+        layout.addWidget(card)
+
+        upload_card = Card()
+        upload_layout = QVBoxLayout(upload_card)
+        upload_layout.setContentsMargins(16, 16, 16, 16)
+        upload_layout.setSpacing(12)
+
+        upload_title = QLabel("Have a configuration file instead (.ovpn)?")
+        upload_title.setWordWrap(True)
+        upload_layout.addWidget(upload_title)
+
+        self._upload_btn = QPushButton("☁️ ↑ Upload File")
+        self._upload_btn.setObjectName("secondary")
+        self._upload_btn.clicked.connect(self._on_upload)
+        upload_layout.addWidget(self._upload_btn)
+
+        layout.addWidget(upload_card)
+        layout.addStretch(1)
+
+    def _on_continue(self) -> None:
+        """Заглушка D6: URL/Cloud показывают тост-сообщение, без скачивания."""
+        self._message.setText("Cloud ID не поддерживается — используйте Upload File (.ovpn)")
+        self._message.show()
+
+    def _on_upload(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import .ovpn", "", "OpenVPN (*.ovpn *.conf)")
+        if not path:
+            return
+        default = os.path.splitext(os.path.basename(path))[0]
+        name, ok = QInputDialog.getText(self, "Profile name", "Name:", text=default)
+        if ok and name.strip():
+            self.importRequested.emit(path, name.strip())
 
 
 class ReadyScreen(Screen):

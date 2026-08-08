@@ -3,10 +3,12 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
 
 from ovpn_gui.models import ConfigInfo, ConnectionState
-from ovpn_gui.ui.screens import ReadyScreen
+from ovpn_gui.ui.main_window import MainWindow
+from ovpn_gui.ui.screens import HomeScreen, ReadyScreen
+from ovpn_gui.ui.switch_profile_sheet import SwitchProfileSheet
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -85,3 +87,57 @@ def test_ready_device_ip_line(qapp):
     screen.on_state("vpn-a", ConnectionState.DISCONNECTED)
     assert screen._device_label.text() == "tun0 · 10.8.0.2"
     screen.deleteLater()
+
+
+def test_home_continue_shows_stub_message(qapp):
+    screen = HomeScreen()
+    assert screen._message.isHidden()
+    screen._continue_btn.click()
+    assert not screen._message.isHidden()
+    assert "не поддерживается" in screen._message.text()
+    screen.deleteLater()
+
+
+def test_home_upload_emits_import(qapp, monkeypatch):
+    screen = HomeScreen()
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("/tmp/x.ovpn", ""))
+    )
+    monkeypatch.setattr(
+        QInputDialog, "getText", staticmethod(lambda *a, **k: ("vpn-a", True))
+    )
+    imported = []
+    screen.importRequested.connect(lambda path, name: imported.append((path, name)))
+    screen._upload_btn.click()
+    assert imported == [("/tmp/x.ovpn", "vpn-a")]
+    screen.deleteLater()
+
+
+def test_sheet_lists_and_selects(qapp):
+    sheet = SwitchProfileSheet()
+    sheet.set_profiles([ConfigInfo("a"), ConfigInfo("b")], active="a")
+    radios = [sheet._list_layout.itemAt(i).widget() for i in range(sheet._list_layout.count())]
+    assert [r.text() for r in radios] == ["a", "b"]
+    assert radios[0].isChecked()
+    selected = []
+    sheet.profileSelected.connect(lambda n: selected.append(n))
+    radios[1].setChecked(True)
+    sheet._select_btn.click()
+    assert selected == ["b"]
+    sheet.deleteLater()
+
+
+def test_mainwindow_opens_switch_sheet(qapp):
+    win = MainWindow()
+    win.show()
+    win.open_switch_profile([ConfigInfo("a")], "a")
+    assert win._sheet.isVisible()
+    assert win._backdrop_sheet.isVisible()
+    selected = []
+    win.switchProfileSelected.connect(lambda n: selected.append(n))
+    win._sheet._select_btn.click()
+    assert selected == ["a"]
+    assert not win._sheet.isVisible()  # выбор закрывает sheet
+    win.close_switch_profile()
+    assert not win._backdrop_sheet.isVisible()
+    win.deleteLater()

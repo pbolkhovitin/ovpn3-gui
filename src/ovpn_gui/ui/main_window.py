@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .screens import HomeScreen, Screen
+from .switch_profile_sheet import SwitchProfileSheet
 from .widgets import SectionButton
 
 #: пункты drawer: имя экрана -> подпись
@@ -148,6 +149,7 @@ class MainWindow(QMainWindow):
     restartRequested = Signal(str)
     importRequested = Signal(str, str)
     removeRequested = Signal(str)
+    switchProfileSelected = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -180,6 +182,15 @@ class MainWindow(QMainWindow):
         self._drawer.itemSelected.connect(self.drawer_item_selected)
         self._drawer.closeRequested.connect(self.close_drawer)
         self._drawer.hide()
+
+        self._backdrop_sheet = _Backdrop(self)
+        self._backdrop_sheet.clicked.connect(self.close_switch_profile)
+        self._backdrop_sheet.hide()
+
+        self._sheet = SwitchProfileSheet(self)
+        self._sheet.profileSelected.connect(self._on_sheet_selected)
+        self._sheet.closeRequested.connect(self.close_switch_profile)
+        self._sheet.hide()
 
         self.register_screen("home", HomeScreen())
         self.show_home()
@@ -274,6 +285,27 @@ class MainWindow(QMainWindow):
     def _position_overlays(self) -> None:
         self._backdrop.setGeometry(0, 0, self.width(), self.height())
         self._drawer.setGeometry(0, 0, max(1, int(self.width() * 0.7)), self.height())
+        self._backdrop_sheet.setGeometry(0, 0, self.width(), self.height())
+        sheet_h = max(300, self._sheet.sizeHint().height())
+        self._sheet.setGeometry(0, max(0, self.height() - sheet_h), self.width(), sheet_h)
+
+    # ---- switch profile sheet ----
+
+    def open_switch_profile(self, configs: list, active: str | None) -> None:
+        self._sheet.set_profiles(configs, active)
+        self._position_overlays()
+        self._backdrop_sheet.show()
+        self._backdrop_sheet.raise_()
+        self._sheet.show()
+        self._sheet.raise_()
+
+    def close_switch_profile(self) -> None:
+        self._sheet.hide()
+        self._backdrop_sheet.hide()
+
+    def _on_sheet_selected(self, name: str) -> None:
+        self.close_switch_profile()
+        self.switchProfileSelected.emit(name)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().resizeEvent(event)
