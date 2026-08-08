@@ -15,7 +15,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .screens import CertificatesScreen, HomeScreen, ProxiesScreen, Screen, SettingsScreen
+from .screens import (
+    AppearanceScreen,
+    CertificatesScreen,
+    HomeScreen,
+    ProxiesScreen,
+    Screen,
+    SettingsScreen,
+)
 from .switch_profile_sheet import SwitchProfileSheet
 from .widgets import SectionButton
 
@@ -198,6 +205,7 @@ class MainWindow(QMainWindow):
         settings_screen = SettingsScreen()
         settings_screen.openScreenRequested.connect(self.push)
         self.register_screen("settings", settings_screen)
+        self.register_screen("appearance", AppearanceScreen())
         self.show_home()
         self._position_overlays()
 

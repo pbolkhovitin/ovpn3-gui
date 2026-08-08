@@ -52,6 +52,13 @@ def resolve_theme(name: str) -> Theme:
     return LIGHT
 
 
+def apply_theme(name: str) -> None:
+    """Применить тему по имени к текущему QApplication (resolve_theme + build_qss)."""
+    app = QApplication.instance()
+    if app is not None:
+        app.setStyleSheet(build_qss(resolve_theme(name)))
+
+
 def _mix(hex_color: str, factor: float) -> str:
     """Затемнить (factor < 1) или осветлить (factor > 1) hex-цвет."""
     r = int(hex_color[1:3], 16)

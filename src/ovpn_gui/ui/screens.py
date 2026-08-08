@@ -17,8 +17,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import settings
 from ..models import ConfigInfo, ConnectionState
-from .widgets import Card, CopyField, PillButton, SectionButton, StatusDot
+from .style import DARK, apply_theme
+from .widgets import Card, CopyField, PillButton, SectionButton, StatusDot, Toggle
 
 
 class Screen(QWidget):
@@ -400,3 +402,107 @@ class SettingsScreen(Screen):
     def _on_section(self, text: str) -> None:
         if text == "Appearance":
             self.openScreenRequested.emit("appearance")
+
+
+class _ThemeCard(Card):
+    """Карточка выбора темы: иконка + название, клик — выбор (синяя рамка активной)."""
+
+    clicked = Signal()
+
+    def __init__(self, name: str, icon: str, label: str, parent=None):
+        super().__init__(parent)
+        self.name = name
+        self.setCursor(Qt.PointingHandCursor)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 12, 8, 12)
+        layout.setSpacing(6)
+
+        icon_label = QLabel(icon)
+        icon_label.setAlignment(Qt.AlignCenter)
+        icon_label.setStyleSheet("font-size: 24px;")
+        layout.addWidget(icon_label)
+
+        name_label = QLabel(label)
+        name_label.setAlignment(Qt.AlignCenter)
+        name_label.setStyleSheet("font-size: 13px; font-weight: 500; color: #FFFFFF;")
+        layout.addWidget(name_label)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
+class AppearanceScreen(Screen):
+    """Экран Appearance (§3.6): выбор темы System/Light/Dark + подтверждение отключения.
+
+    Тема персистится в QSettings ("theme") и применяется к QApplication через apply_theme.
+    Активная карточка подсвечена синей рамкой (inline stylesheet из DARK).
+    """
+
+    title = "Appearance"
+    home = False
+
+    themeChanged = Signal(str)
+
+    #: (имя темы, иконка, подпись)
+    _THEMES = (
+        ("system", "🖥️", "System"),
+        ("light", "☀️", "Light"),
+        ("dark", "🌙", "Dark"),
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cards: dict[str, _ThemeCard] = {}
+        self._selected = settings.theme()
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(16)
+
+        theme_title = QLabel("Theme")
+        theme_title.setObjectName("section-title")
+        layout.addWidget(theme_title)
+
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        for name, icon, label in self._THEMES:
+            card = _ThemeCard(name, icon, label)
+            card.clicked.connect(lambda _=False, n=name: self._select_theme(n))
+            row.addWidget(card, 1)
+            self._cards[name] = card
+        layout.addLayout(row)
+
+        self._toggle = Toggle("Show Confirmation Dialog on Disconnect")
+        self._toggle.set_on(settings.confirm_disconnect())
+        self._toggle.toggled.connect(settings.set_confirm_disconnect)
+        layout.addWidget(self._toggle)
+
+        layout.addStretch(1)
+        self._redraw_borders()
+
+    def selected_theme(self) -> str:
+        """Выбранная тема (для тестов)."""
+        return self._selected
+
+    def _select_theme(self, name: str) -> None:
+        if name not in self._cards:
+            return
+        self._selected = name
+        settings.set_theme(name)
+        apply_theme(name)
+        self._redraw_borders()
+        self.themeChanged.emit(name)
+
+    def _redraw_borders(self) -> None:
+        for name, card in self._cards.items():
+            active = name == self._selected
+            card.setStyleSheet(
+                "QFrame#card {"
+                f"background-color: {DARK['card']};"
+                f"border: {2 if active else 1}px solid {DARK['primary'] if active else DARK['border']};"
+                "border-radius: 16px;"
+                "}"
+            )

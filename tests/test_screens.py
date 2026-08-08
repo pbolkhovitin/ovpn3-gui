@@ -3,11 +3,14 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
 
 from ovpn_gui.models import ConfigInfo, ConnectionState
 from ovpn_gui.ui.main_window import MainWindow
 from ovpn_gui.ui.screens import (
+    AppearanceScreen,
     CertificatesScreen,
     HomeScreen,
     ProxiesScreen,
@@ -195,3 +198,42 @@ def test_mainwindow_registers_screens(qapp):
     win.push("settings")
     assert win.current_screen_name() == "settings"
     win.deleteLater()
+
+
+def test_appearance_selects_theme(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from ovpn_gui import settings
+
+    screen = AppearanceScreen()
+    emitted = []
+    screen.themeChanged.connect(emitted.append)
+    QTest.mouseClick(screen._cards["dark"], Qt.LeftButton)
+    assert screen.selected_theme() == "dark"
+    assert settings.theme() == "dark"
+    assert emitted == ["dark"]
+    assert "#10121D" in QApplication.instance().styleSheet()
+    screen.deleteLater()
+
+
+def test_appearance_initial_from_settings(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from ovpn_gui import settings
+
+    settings.set_theme("light")
+    screen = AppearanceScreen()
+    assert screen.selected_theme() == "light"
+    assert "#1E5AD0" in screen._cards["light"].styleSheet()
+    screen.deleteLater()
+
+
+def test_appearance_toggle_confirm(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from ovpn_gui import settings
+
+    screen = AppearanceScreen()
+    assert not settings.confirm_disconnect()
+    screen._toggle.click()
+    assert settings.confirm_disconnect()
+    screen._toggle.click()
+    assert not settings.confirm_disconnect()
+    screen.deleteLater()
