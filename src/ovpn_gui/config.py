@@ -4,10 +4,9 @@
 """
 from pathlib import Path
 
-# Опрос статуса по CLI — только fallback (D2): первичны D-Bus StateChanged-сигналы.
-POLL_INTERVAL_MS = 2000
-POLL_FALLBACK_INTERVAL_MS = 1000
-STATS_INTERVAL_MS = 5000
+# Статус/статистика — опрос D-Bus properties (D2): первичны машинные коды `status`.
+STATUS_POLL_MS = 1000
+STATS_POLL_MS = 5000
 
 # DCO-ускорение ядра по умолчанию выключено (D4): модуль ovpn-dco отсутствует на целевой системе.
 DCO_DEFAULT = False
