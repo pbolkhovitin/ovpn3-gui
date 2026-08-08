@@ -11,19 +11,29 @@ from PySide6.QtWidgets import QApplication
 
 from ovpn_gui import dbus_client as dbc
 from ovpn_gui.app import AppBundle
+from ovpn_gui.models import ConfigInfo, ConnectionState
 
 
 class FakeCli:
+    def __init__(self, configs=None):
+        self.configs = configs or []
+
     def list_configs(self):
-        return []
+        return self.configs
 
 
 class FakeSessionClient:
+    def __init__(self):
+        self.disconnected = []
+
     async def get_status(self, path):
         return (2, dbc.MINOR_DISCONNECTED, "")
 
     async def get_stats(self, path):
         return {}
+
+    async def disconnect(self, path):
+        self.disconnected.append(path)
 
 
 class FakeConfigClient:
@@ -90,6 +100,79 @@ def test_bundle_quit_stops_thread(qapp):
     _pump(qapp)
     bundle.quit()
     assert thread.stopped
+
+
+def test_bundle_startup_shows_home_without_configs(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    thread = FakeReadyThread()
+    bundle = AppBundle(qapp, thread, cli=FakeCli([]))
+    thread.ready.emit(thread.client)
+    _pump(qapp)
+    assert bundle.window.current_screen_name() == "home"
+
+
+def test_bundle_startup_shows_ready_with_configs(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    thread = FakeReadyThread()
+    bundle = AppBundle(qapp, thread, cli=FakeCli([ConfigInfo("a")]))
+    thread.ready.emit(thread.client)
+    _pump(qapp)
+    assert bundle.window.current_screen_name() == "ready"
+
+
+def test_bundle_switch_profile_persists(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from ovpn_gui import settings
+
+    thread = FakeReadyThread()
+    bundle = AppBundle(qapp, thread, cli=FakeCli([ConfigInfo("x")]))
+    thread.ready.emit(thread.client)
+    _pump(qapp)
+    bundle._on_switch_profile("x")
+    assert settings.active_profile() == "x"
+
+
+def test_bundle_disconnect_confirm(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from PySide6.QtWidgets import QMessageBox
+
+    from ovpn_gui import settings
+
+    thread = FakeReadyThread()
+    bundle = AppBundle(qapp, thread, cli=FakeCli([ConfigInfo("a")]))
+    thread.ready.emit(thread.client)
+    _pump(qapp)
+    bundle.manager._sessions["a"] = "/s/1"
+    bundle.manager._states["a"] = ConnectionState.CONNECTED
+
+    monkeypatch.setattr(settings, "confirm_disconnect", lambda: True)
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.No)
+    )
+    bundle._disconnect("a")
+    assert thread.client.disconnected == []
+
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes)
+    )
+    bundle._disconnect("a")
+    assert thread.client.disconnected == ["/s/1"]
+
+
+def test_bundle_disconnect_no_confirm_skips_dialog(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from ovpn_gui import settings
+
+    thread = FakeReadyThread()
+    bundle = AppBundle(qapp, thread, cli=FakeCli([ConfigInfo("a")]))
+    thread.ready.emit(thread.client)
+    _pump(qapp)
+    bundle.manager._sessions["a"] = "/s/1"
+    bundle.manager._states["a"] = ConnectionState.CONNECTED
+
+    monkeypatch.setattr(settings, "confirm_disconnect", lambda: False)
+    bundle._disconnect("a")
+    assert thread.client.disconnected == ["/s/1"]
 
 
 def test_window_close_hides_to_tray(qapp):

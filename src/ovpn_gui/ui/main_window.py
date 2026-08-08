@@ -22,6 +22,7 @@ from .screens import (
     HomeScreen,
     LogScreen,
     ProxiesScreen,
+    ReadyScreen,
     Screen,
     SettingsScreen,
 )
@@ -203,6 +204,7 @@ class MainWindow(QMainWindow):
         self._sheet.hide()
 
         self.register_screen("home", HomeScreen())
+        self.register_screen("ready", ReadyScreen())
         self.register_screen("proxies", ProxiesScreen())
         self.register_screen("certificates", CertificatesScreen())
         settings_screen = SettingsScreen()

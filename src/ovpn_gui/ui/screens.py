@@ -239,9 +239,13 @@ class ReadyScreen(Screen):
 
     @staticmethod
     def _select_active(configs: list) -> ConfigInfo | None:
-        """Активный профиль по D3: конфиг с last_used, иначе первый."""
+        """Активный профиль по D3: settings.active_profile() -> last_used -> первый."""
         if not configs:
             return None
+        explicit = settings.active_profile()
+        for cfg in configs:
+            if cfg.name == explicit:
+                return cfg
         return max(configs, key=lambda c: (c.last_used is not None, c.last_used or ""))
 
     def _set_state(self, state: ConnectionState) -> None:

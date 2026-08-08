@@ -469,6 +469,11 @@ class ConnectionManager(QObject):
     def session_path(self, name: str) -> str | None:
         return self._sessions.get(name)
 
+    def config_path(self, name: str) -> str | None:
+        """Первый D-Bus путь конфига по имени, или None, если конфиг не найден."""
+        paths = self._lookup_config_paths(name)
+        return paths[0] if paths else None
+
     def session_paths(self) -> dict[str, str]:
         return dict(self._sessions)
 
