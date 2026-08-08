@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import traceback
 
@@ -74,6 +75,7 @@ class ConnectionManager(QObject):
     _disconnectRx = Signal(str, bool)
     _controlRx = Signal(str, bool, str)     # name, ok, error
     _sessionGoneRx = Signal(str)            # name
+    _authCheckRx = Signal(str, object)      # name, AuthRequest | None
     _configsRx = Signal(list)
     _configFailRx = Signal(str)
 
@@ -97,8 +99,13 @@ class ConnectionManager(QObject):
         self._sessions: dict[str, str] = {}      # config_name -> session_path
         self._states: dict[str, ConnectionState] = {}
         self._pending_disconnect: set[str] = set()
+        self._auth_pending: set[str] = set()     # конфиг ждёт ввода кредов
+        self._connect_issued: set[str] = set()   # Connect() уже вызван
 
         self._pool = QThreadPool.globalInstance()
+
+        self._auth_wait_retries = 5
+        self._auth_wait_delay = 0.5
 
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(1_000)
@@ -116,6 +123,7 @@ class ConnectionManager(QObject):
         self._disconnectRx.connect(self._on_disconnect_done)
         self._controlRx.connect(self._on_control_done)
         self._sessionGoneRx.connect(self._on_session_gone)
+        self._authCheckRx.connect(self._on_auth_check)
         self._configsRx.connect(self._on_configs)
         self._configFailRx.connect(lambda msg: self.error.emit(msg))
         self._auth.authSubmitted.connect(self._on_auth_submitted)
@@ -169,9 +177,11 @@ class ConnectionManager(QObject):
         notify = _NOTIFY_TRANSITIONS.get(new)
         if notify:
             self.notify.emit(notify[0], f"{name}: {notify[1]}", "Message")
-        if new == ConnectionState.AUTH_REQUIRED:
-            path = self._sessions.get(name, "")
-            self._auth.fetch(path, name)
+        # Safety-net: если auth-запрос появился после того, как очередь уже
+        # проверялась (редкая гонка), всё равно поднимаем диалог.
+        if new == ConnectionState.AUTH_REQUIRED and name not in self._auth_pending:
+            self._auth_pending.add(name)
+            self._auth.fetch(self._sessions.get(name, ""), name)
 
     def poll_stats(self) -> None:
         for name, path in list(self._sessions.items()):
@@ -223,6 +233,43 @@ class ConnectionManager(QObject):
         self._sessions[name] = path
         self._states[name] = ConnectionState.CONNECTING
         self.stateChanged.emit(name, ConnectionState.CONNECTING)
+        # После NewTunnel нужен явный Connect(); сначала проверяем, не требует ли
+        # сессия кредов (NewTunnel -> [auth] -> Connect, как делает CLI).
+        fut = self._thread.submit(self._check_auth_then_connect(path))
+        fut.add_done_callback(lambda f: self._cb_auth_then_connect(name, f))
+
+    async def _check_auth_then_connect(self, path: str):
+        """Ждём auth-запрос; возвращает AuthRequest или None."""
+        for _ in range(self._auth_wait_retries):
+            req = await self._dbus.fetch_auth_request(path)
+            if req is not None:
+                return req
+            await asyncio.sleep(self._auth_wait_delay)
+        return None
+
+    def _cb_auth_then_connect(self, name: str, future) -> None:
+        try:
+            req = future.result()
+        except Exception as e:  # noqa: BLE001
+            log.warning("проверка auth для %s не удалась: %s", name, e)
+            req = None
+        self._authCheckRx.emit(name, req)
+
+    def _on_auth_check(self, name: str, req) -> None:
+        if req is not None:
+            self._auth_pending.add(name)
+            self._auth.fetch(req.session_path, name)  # поднимет AuthDialog
+        else:
+            self._do_connect(name)
+
+    def _do_connect(self, name: str) -> None:
+        path = self._sessions.get(name)
+        if path is None or name in self._connect_issued:
+            return
+        self._connect_issued.add(name)
+        log.info("Connect(%s) %s", name, path)
+        fut = self._thread.submit(self._dbus.connect(path))
+        fut.add_done_callback(lambda f: self._cb_control(name, f))
 
     def disconnect(self, name: str) -> None:
         path = self._sessions.get(name)
@@ -259,8 +306,14 @@ class ConnectionManager(QObject):
             self.error.emit(f"Ошибка при рестарте «{name}»: {err}")
 
     # ---- auth ----
-    def _on_auth_submitted(self, _session_path: str, ok: bool) -> None:
-        if not ok:
+    def _on_auth_submitted(self, session_path: str, ok: bool) -> None:
+        name = next((n for n, p in self._sessions.items() if p == session_path), None)
+        if name is not None:
+            self._auth_pending.discard(name)
+        if ok:
+            if name is not None:
+                self._do_connect(name)
+        else:
             self.error.emit("Не удалось отправить учётные данные")
 
     # ---- конфиги (CLI в QThreadPool) ----

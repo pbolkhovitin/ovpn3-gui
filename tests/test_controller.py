@@ -5,6 +5,7 @@ import pytest
 from ovpn_gui import dbus_client as dbc
 from ovpn_gui.cli import OpenVPN3Cli
 from ovpn_gui.controller import ConnectionManager
+from ovpn_gui.dbus_client import AuthRequest
 from ovpn_gui.models import ConnectionState
 
 
@@ -28,6 +29,10 @@ class FakeThread:
 
 
 class FakeSessionClient:
+    def __init__(self):
+        self.auth_req = None
+        self.connected = []
+
     async def get_status(self, path):
         return (2, dbc.MINOR_CONNECTED, "")
 
@@ -36,6 +41,12 @@ class FakeSessionClient:
 
     async def disconnect(self, path):
         pass
+
+    async def fetch_auth_request(self, path):
+        return self.auth_req
+
+    async def connect(self, path):
+        self.connected.append(path)
 
 
 class FakeConfigClient:
@@ -61,15 +72,17 @@ class FakeAuth(QObject):
 
 @pytest.fixture
 def manager():
+    dbus = FakeSessionClient()
     m = ConnectionManager(
         cli=OpenVPN3Cli(),
-        session_client=FakeSessionClient(),
+        session_client=dbus,
         config_client=FakeConfigClient(),
-        thread=FakeThread(),
+        thread=FakeThread(dbus),
         auth=FakeAuth(),
     )
     m._status_timer.stop()
     m._stats_timer.stop()
+    m._auth_wait_retries = 1
     yield m
     m.deleteLater()
 
@@ -142,6 +155,35 @@ def test_session_gone_emits_disconnected(manager):
     assert "cfg" not in manager._sessions
     assert seen == [("cfg", ConnectionState.DISCONNECTED)]
     assert notified
+
+
+def test_connect_no_auth_issues_connect(manager):
+    manager._dbus.auth_req = None
+    manager._on_connect_done("cfg", True, "", "/s/1")
+    assert manager._dbus.connected == ["/s/1"]
+    assert "cfg" in manager._connect_issued
+
+
+def test_connect_with_auth_waits_then_connects(manager):
+    manager._dbus.auth_req = AuthRequest(
+        "/s/1", "cfg", [(1, 1, 0, "pk_passphrase", "Passphrase", True)]
+    )
+    manager._on_connect_done("cfg", True, "", "/s/1")
+    assert "cfg" in manager._auth_pending
+    assert manager._dbus.connected == []  # Connect ещё не вызывался
+    assert manager._auth.fetched == [("/s/1", "cfg")]
+    manager._on_auth_submitted("/s/1", True)
+    assert manager._dbus.connected == ["/s/1"]
+    assert "cfg" not in manager._auth_pending
+
+
+def test_auth_submit_failure_does_not_connect(manager):
+    manager._dbus.auth_req = AuthRequest(
+        "/s/1", "cfg", [(1, 1, 0, "pk_passphrase", "Passphrase", True)]
+    )
+    manager._on_connect_done("cfg", True, "", "/s/1")
+    manager._on_auth_submitted("/s/1", False)
+    assert manager._dbus.connected == []
 
 
 def test_import_replaces_duplicates(manager):
