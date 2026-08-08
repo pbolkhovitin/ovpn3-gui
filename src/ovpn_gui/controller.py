@@ -5,7 +5,7 @@ import logging
 import subprocess
 import traceback
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRunnable, QSettings, QThreadPool, QTimer, Signal
 
 from . import dbus_client as dbc
 from .auth import AuthController
@@ -434,3 +434,23 @@ class ConnectionManager(QObject):
 
     def session_paths(self) -> dict[str, str]:
         return dict(self._sessions)
+
+    # ---- активный профиль (D3) ----
+
+    def active_profile(self) -> ConfigInfo | None:
+        """Активный профиль: явный выбор (QSettings "active_profile"),
+        иначе конфиг с last_used, иначе первый."""
+        if not self._configs:
+            return None
+        settings = QSettings("ovpn3-gui", "ovpn3-gui")
+        explicit = settings.value("active_profile")
+        if explicit in self._configs:
+            return self._configs[explicit]
+        for cfg in self._configs.values():
+            if cfg.last_used:
+                return cfg
+        return next(iter(self._configs.values()))
+
+    def set_active_profile(self, name: str) -> None:
+        """Сохранить явный выбор активного профиля в QSettings."""
+        QSettings("ovpn3-gui", "ovpn3-gui").setValue("active_profile", name)

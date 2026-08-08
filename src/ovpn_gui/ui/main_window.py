@@ -279,25 +279,30 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._position_overlays()
 
-    # ---- no-op слоты данных (AppBundle их подключает; Task 9 направит на экраны) ----
+    # ---- маршрутизация данных на текущий экран (AppBundle их подключает) ----
+
+    def _route(self, method: str, *args) -> None:
+        screen = self._current_screen()
+        if screen is not None and hasattr(screen, method):
+            getattr(screen, method)(*args)
 
     def on_configs(self, configs) -> None:
-        pass
+        self._route("on_configs", configs)
 
     def on_state(self, name, state) -> None:
-        pass
+        self._route("on_state", name, state)
 
     def on_stats(self, name, stats) -> None:
-        pass
+        self._route("on_stats", name, stats)
 
     def on_device(self, name, device) -> None:
-        pass
+        self._route("on_device", name, device)
 
     def on_ip(self, name, ip) -> None:
-        pass
+        self._route("on_ip", name, ip)
 
     def on_error(self, msg) -> None:
-        pass
+        self._route("on_error", msg)
 
     # ---- сворачивание в трей ----
 

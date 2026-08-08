@@ -6,7 +6,7 @@ from ovpn_gui import dbus_client as dbc
 from ovpn_gui.cli import OpenVPN3Cli
 from ovpn_gui.controller import ConnectionManager
 from ovpn_gui.dbus_client import AuthRequest
-from ovpn_gui.models import ConnectionState
+from ovpn_gui.models import ConfigInfo, ConnectionState
 
 
 class FakeThread:
@@ -240,3 +240,31 @@ def test_import_replaces_duplicates(manager):
     manager._cli = Cli()
     manager._import_sync("/tmp/a.ovpn", "cfg")
     assert manager._cfg.removed == ["/cfg/1", "/cfg/2"]
+
+
+def test_active_profile_prefers_last_used(manager, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    manager._configs = {
+        "vpn-a": ConfigInfo("vpn-a", "2026-08-08 10:00:00"),
+        "vpn-b": ConfigInfo("vpn-b"),
+    }
+    assert manager.active_profile().name == "vpn-a"
+
+
+def test_active_profile_falls_back_to_first(manager, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    manager._configs = {
+        "vpn-a": ConfigInfo("vpn-a"),
+        "vpn-b": ConfigInfo("vpn-b"),
+    }
+    assert manager.active_profile().name == "vpn-a"
+
+
+def test_set_active_profile_persists(manager, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    manager._configs = {
+        "x": ConfigInfo("x"),
+        "y": ConfigInfo("y", "2026-01-01 00:00:00"),
+    }
+    manager.set_active_profile("x")
+    assert manager.active_profile().name == "x"
