@@ -93,6 +93,9 @@ class OpenVPN3SessionClient:
     async def get_stats(self, session_path: str) -> dict[str, int]:
         return await (await self._session_iface(session_path)).get_statistics()
 
+    async def get_device_name(self, session_path: str) -> str:
+        return await (await self._session_iface(session_path)).get_device_name()
+
     async def get_props(self, session_path: str) -> dict:
         iface = await self._session_iface(session_path)
         return {

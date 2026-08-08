@@ -69,3 +69,24 @@ def test_window_configs_and_state(qapp):
     assert "2 КБ" in win._lbl_in.text()
     assert "512 Б" in win._lbl_out.text()
     win.deleteLater()
+
+
+def test_window_shows_device_and_ip(qapp):
+    win = MainWindow()
+    win.on_configs([type("C", (), {"name": "vpn-a", "last_used": None})()])
+    win._list.setCurrentRow(0)
+    win.on_device("vpn-a", "tun0")
+    win.on_ip("vpn-a", "10.8.0.2")
+    assert win._lbl_device.text() == "Устройство: tun0"
+    assert win._lbl_ip.text() == "IP-адрес: 10.8.0.2"
+    win.deleteLater()
+
+
+def test_disconnect_button_enabled_in_auth_required(qapp):
+    win = MainWindow()
+    win.on_configs([type("C", (), {"name": "vpn-a", "last_used": None})()])
+    win._list.setCurrentRow(0)
+    win.on_state("vpn-a", ConnectionState.AUTH_REQUIRED)
+    assert win._btn_disconnect.isEnabled()
+    assert not win._btn_connect.isEnabled()
+    win.deleteLater()

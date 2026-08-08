@@ -48,6 +48,9 @@ class FakeSessionClient:
     async def connect(self, path):
         self.connected.append(path)
 
+    async def get_device_name(self, path):
+        return "tun0"
+
 
 class FakeConfigClient:
     def __init__(self, paths=None):
@@ -184,6 +187,43 @@ def test_auth_submit_failure_does_not_connect(manager):
     manager._on_connect_done("cfg", True, "", "/s/1")
     manager._on_auth_submitted("/s/1", False)
     assert manager._dbus.connected == []
+
+
+def test_reconnect_calls_connect_again(manager):
+    """_connect_issued очищается при завершении сессии — повторный Connect() работает."""
+    manager._dbus.auth_req = None
+    manager._on_connect_done("cfg", True, "", "/s/1")
+    manager._on_auth_check("cfg", None)
+    assert manager._dbus.connected == ["/s/1"]
+
+    # сессия завершилась
+    manager._on_session_gone("cfg")
+    assert "cfg" not in manager._connect_issued
+
+    # повторное подключение
+    manager._on_connect_done("cfg", True, "", "/s/2")
+    manager._on_auth_check("cfg", None)
+    assert manager._dbus.connected == ["/s/1", "/s/2"]
+
+
+def test_disconnected_transition_forgets_state(manager):
+    manager._connect_issued.add("cfg")
+    manager._auth_pending.add("cfg")
+    manager._on_status("cfg", 2, dbc.MINOR_DISCONNECTED)
+    assert "cfg" not in manager._connect_issued
+    assert "cfg" not in manager._auth_pending
+
+
+def test_connected_emits_device(manager):
+    devices = []
+    ips = []
+    manager.deviceChanged.connect(lambda n, d: devices.append((n, d)))
+    manager.ipChanged.connect(lambda n, i: ips.append((n, i)))
+    manager._on_connect_done("cfg", True, "", "/s/1")
+    manager._on_status("cfg", 2, dbc.MINOR_CONNECTED)
+    assert devices == [("cfg", "tun0")]
+    # IP пуст, т.к. tun0 не существует в тестовом окружении
+    assert ips == []
 
 
 def test_import_replaces_duplicates(manager):

@@ -113,7 +113,6 @@ class TrayIcon(QSystemTrayIcon):
             and self._state in (
                 ConnectionState.DISCONNECTED,
                 ConnectionState.ERROR,
-                ConnectionState.AUTH_REQUIRED,
             )
         )
         self._disconnect_action.setEnabled(
@@ -121,7 +120,9 @@ class TrayIcon(QSystemTrayIcon):
             and self._state in (
                 ConnectionState.CONNECTED,
                 ConnectionState.CONNECTING,
+                ConnectionState.AUTH_REQUIRED,
                 ConnectionState.DISCONNECTING,
+                ConnectionState.ERROR,
             )
         )
         self._config_menu.clear()

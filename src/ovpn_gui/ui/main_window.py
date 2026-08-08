@@ -91,11 +91,13 @@ class MainWindow(QMainWindow):
         grid = QVBoxLayout()
         self._lbl_state = self._metric_label("Статус: —")
         self._lbl_device = self._metric_label("Устройство: —")
+        self._lbl_ip = self._metric_label("IP-адрес: —")
         self._lbl_uptime = self._metric_label("Время: —")
         self._lbl_in = self._metric_label("Входящий трафик: —")
         self._lbl_out = self._metric_label("Исходящий трафик: —")
         grid.addWidget(self._lbl_state)
         grid.addWidget(self._lbl_device)
+        grid.addWidget(self._lbl_ip)
         grid.addWidget(self._lbl_uptime)
         grid.addWidget(self._lbl_in)
         grid.addWidget(self._lbl_out)
@@ -169,6 +171,10 @@ class MainWindow(QMainWindow):
         if name == self._active:
             self._lbl_device.setText(f"Устройство: {device or '—'}")
 
+    def on_ip(self, name: str, ip: str) -> None:
+        if name == self._active:
+            self._lbl_ip.setText(f"IP-адрес: {ip or '—'}")
+
     # ---- внутренние слоты ----
     def _on_selection(self) -> None:
         selected = self._list.selectedItems()
@@ -180,6 +186,7 @@ class MainWindow(QMainWindow):
         self._lbl_name.setText(name)
         self._lbl_state.setText(f"Статус: {_LABELS.get(state, state.value)}")
         self._lbl_device.setText("Устройство: —")
+        self._lbl_ip.setText("IP-адрес: —")
         self._lbl_in.setText("Входящий трафик: —")
         self._lbl_out.setText("Исходящий трафик: —")
         self._refresh_buttons()
@@ -218,12 +225,15 @@ class MainWindow(QMainWindow):
         has_active = self._active is not None
         self._btn_connect.setEnabled(
             has_active and state in (
-                ConnectionState.DISCONNECTED, ConnectionState.ERROR, ConnectionState.AUTH_REQUIRED,
+                ConnectionState.DISCONNECTED, ConnectionState.ERROR,
             )
         )
+        # Отключиться можно и из AUTH_REQUIRED (прервать авторизацию), и из ERROR.
         self._btn_disconnect.setEnabled(
             has_active and state in (
                 ConnectionState.CONNECTED, ConnectionState.CONNECTING,
+                ConnectionState.AUTH_REQUIRED, ConnectionState.DISCONNECTING,
+                ConnectionState.ERROR,
             )
         )
         self._btn_restart.setEnabled(

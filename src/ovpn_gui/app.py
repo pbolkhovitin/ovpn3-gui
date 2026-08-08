@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QSettings
@@ -116,6 +117,8 @@ class AppBundle:
         manager.stateChanged.connect(self.window.on_state)
         manager.configListChanged.connect(self.window.on_configs)
         manager.statsUpdated.connect(self.window.on_stats)
+        manager.deviceChanged.connect(self.window.on_device)
+        manager.ipChanged.connect(self.window.on_ip)
         manager.error.connect(self.window.on_error)
 
         # auth-диалог
@@ -148,6 +151,11 @@ class AppBundle:
         if self.disconnect_on_quit and self.manager is not None:
             for name in list(self.manager.session_paths()):
                 self.manager.disconnect(name)
+            # ждём завершения отключения (сессии должны исчезнуть)
+            deadline = time.monotonic() + 8.0
+            while self.manager.session_paths() and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.05)
         self.tray.hide()
         self.dbus_thread.stop()
         self.dbus_thread.wait(3000)

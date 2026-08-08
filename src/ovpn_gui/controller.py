@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import subprocess
 import traceback
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
@@ -36,6 +37,23 @@ _NOTIFY_TRANSITIONS = {
 }
 
 
+def _tun_ip(device: str) -> str:
+    """IPv4-адрес tun-интерфейса (через `ip -4 -o addr show`)."""
+    try:
+        out = subprocess.run(
+            ["ip", "-4", "-o", "addr", "show", "dev", device],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+    except Exception:  # noqa: BLE001
+        return ""
+    for line in out.splitlines():
+        parts = line.split()
+        for i, part in enumerate(parts):
+            if part == "inet" and i + 1 < len(parts):
+                return parts[i + 1].split("/")[0]
+    return ""
+
+
 class _Closure(QRunnable):
     """Запуск блокирующей функции в QThreadPool; результат/ошибка через сигналы."""
 
@@ -64,6 +82,8 @@ class ConnectionManager(QObject):
 
     stateChanged = Signal(str, object)      # (config_name, ConnectionState)
     statsUpdated = Signal(str, dict)        # (config_name, stats)
+    deviceChanged = Signal(str, str)        # (config_name, device)
+    ipChanged = Signal(str, str)            # (config_name, ip)
     configListChanged = Signal(list)        # list[ConfigInfo]
     notify = Signal(str, str, object)       # title, body, tray_role
     error = Signal(str)                     # user-facing error
@@ -71,6 +91,7 @@ class ConnectionManager(QObject):
     # внутренние сигналы воркеров (queued -> GUI-поток)
     _statusRx = Signal(str, int, int)       # name, major, minor
     _statsRx = Signal(str, dict)
+    _deviceInfoRx = Signal(str, str, str)   # name, device, ip
     _connectRx = Signal(str, bool, str, str)  # name, ok, err, session_path
     _disconnectRx = Signal(str, bool)
     _controlRx = Signal(str, bool, str)     # name, ok, error
@@ -119,6 +140,7 @@ class ConnectionManager(QObject):
 
         self._statusRx.connect(self._on_status)
         self._statsRx.connect(self._emit_stats)
+        self._deviceInfoRx.connect(self._on_device_info)
         self._connectRx.connect(self._on_connect_done)
         self._disconnectRx.connect(self._on_disconnect_done)
         self._controlRx.connect(self._on_control_done)
@@ -154,11 +176,17 @@ class ConnectionManager(QObject):
             return
         log.info("сессия %s удалена (обрыв/ошибка)", name)
         self._sessions.pop(name, None)
-        self._pending_disconnect.discard(name)
+        self._forget(name)
         if self._states.get(name) not in (None, ConnectionState.DISCONNECTED):
             self._states[name] = ConnectionState.DISCONNECTED
             self.stateChanged.emit(name, ConnectionState.DISCONNECTED)
             self.notify.emit("Отключено", f"{name}: VPN-подключение завершено", "Message")
+
+    def _forget(self, name: str) -> None:
+        """Сброс одноразового per-session состояния (позволяет повторный Connect())."""
+        self._pending_disconnect.discard(name)
+        self._auth_pending.discard(name)
+        self._connect_issued.discard(name)
 
     def _on_status(self, name: str, major: int, minor: int) -> None:
         new = _MINOR_TO_STATE.get(minor) if major == 2 else ConnectionState.ERROR
@@ -174,6 +202,10 @@ class ConnectionManager(QObject):
             ConnectionState.DISCONNECTED, ConnectionState.ERROR,
         ):
             self._pending_disconnect.discard(name)
+        if new == ConnectionState.DISCONNECTED:
+            self._forget(name)
+        elif new == ConnectionState.CONNECTED:
+            self._fetch_device_info(name)
         notify = _NOTIFY_TRANSITIONS.get(new)
         if notify:
             self.notify.emit(notify[0], f"{name}: {notify[1]}", "Message")
@@ -200,6 +232,33 @@ class ConnectionManager(QObject):
 
     def _emit_stats(self, name: str, stats: dict) -> None:
         self.statsUpdated.emit(name, stats)
+
+    # ---- устройство и IP (при CONNECTED) ----
+    def _fetch_device_info(self, name: str) -> None:
+        path = self._sessions.get(name)
+        if path is None:
+            return
+        fut = self._thread.submit(self._device_info_coro(path))
+        fut.add_done_callback(lambda f: self._cb_device_info(name, f))
+
+    async def _device_info_coro(self, path: str) -> tuple[str, str]:
+        device = await self._dbus.get_device_name(path)
+        ip = await asyncio.to_thread(_tun_ip, device) if device else ""
+        return device, ip
+
+    def _cb_device_info(self, name: str, future) -> None:
+        try:
+            device, ip = future.result()
+        except Exception as e:  # noqa: BLE001
+            log.warning("device info failed for %s: %s", name, e)
+            return
+        self._deviceInfoRx.emit(name, device, ip)
+
+    def _on_device_info(self, name: str, device: str, ip: str) -> None:
+        if device:
+            self.deviceChanged.emit(name, device)
+        if ip:
+            self.ipChanged.emit(name, ip)
 
     # ---- сессии ----
     def connect(self, name: str) -> None:
