@@ -78,8 +78,8 @@ def test_bundle_wires_on_dbus_ready(qapp):
 
     assert bundle.manager is not None
     assert bundle.window.windowTitle().lower().startswith("openvpn3")
-    # refresh_configs отработал: конфигов нет
-    assert bundle.window._list.count() == 0
+    # refresh_configs отработал: окно на home-экране
+    assert bundle.window.current_screen_name() == "home"
     assert bundle.tray._config_menu.actions() == []
 
 

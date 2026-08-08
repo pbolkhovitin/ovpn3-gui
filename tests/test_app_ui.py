@@ -3,12 +3,12 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
 from ovpn_gui.models import ConnectionState
 from ovpn_gui.ui.main_window import MainWindow
+from ovpn_gui.ui.screens import Screen
 from ovpn_gui.ui.tray import TrayIcon, _state_icon
 
 
@@ -57,36 +57,46 @@ def test_window_close_hides_to_tray(qapp):
     win.deleteLater()
 
 
-def test_window_configs_and_state(qapp):
+def test_window_fixed_size(qapp):
     win = MainWindow()
-    win.on_configs([type("C", (), {"name": "vpn-a", "last_used": None})()])
-    assert win._list.count() == 1
-    win._list.setCurrentRow(0)
-    win.on_state("vpn-a", ConnectionState.CONNECTED)
-    assert win._lbl_name.text() == "vpn-a"
-    assert "Подключено" in win._lbl_state.text()
-    win.on_stats("vpn-a", {"BYTES_IN": 2048, "BYTES_OUT": 512})
-    assert "2 КБ" in win._lbl_in.text()
-    assert "512 Б" in win._lbl_out.text()
+    assert win.size().width() == 380
+    assert win.size().height() == 680
     win.deleteLater()
 
 
-def test_window_shows_device_and_ip(qapp):
+class _TestScreen(Screen):
+    title = "Test Screen"
+
+
+def test_navigation_push_pop(qapp):
     win = MainWindow()
-    win.on_configs([type("C", (), {"name": "vpn-a", "last_used": None})()])
-    win._list.setCurrentRow(0)
-    win.on_device("vpn-a", "tun0")
-    win.on_ip("vpn-a", "10.8.0.2")
-    assert win._lbl_device.text() == "Устройство: tun0"
-    assert win._lbl_ip.text() == "IP-адрес: 10.8.0.2"
+    win.register_screen("test", _TestScreen())
+    assert win.current_screen_name() == "home"
+    assert win._header._title.text() == "Home"
+
+    win.push("test")
+    assert win.current_screen_name() == "test"
+    assert win._header._title.text() == "Test Screen"
+
+    win.pop()
+    assert win.current_screen_name() == "home"
+    assert win._header._title.text() == "Home"
     win.deleteLater()
 
 
-def test_disconnect_button_enabled_in_auth_required(qapp):
+def test_navigation_unknown_screen_ignored(qapp):
     win = MainWindow()
-    win.on_configs([type("C", (), {"name": "vpn-a", "last_used": None})()])
-    win._list.setCurrentRow(0)
-    win.on_state("vpn-a", ConnectionState.AUTH_REQUIRED)
-    assert win._btn_disconnect.isEnabled()
-    assert not win._btn_connect.isEnabled()
+    win.push("nonexistent")  # не зарегистрирован — игнорируется без падений
+    assert win.current_screen_name() == "home"
+    win.deleteLater()
+
+
+def test_drawer_open_close(qapp):
+    win = MainWindow()
+    win.show()
+    assert not win._drawer.isVisible()
+    win.open_drawer()
+    assert win._drawer.isVisible()
+    win.close_drawer()
+    assert not win._drawer.isVisible()
     win.deleteLater()
