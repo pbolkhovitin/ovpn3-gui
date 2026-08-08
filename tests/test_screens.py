@@ -7,7 +7,13 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
 
 from ovpn_gui.models import ConfigInfo, ConnectionState
 from ovpn_gui.ui.main_window import MainWindow
-from ovpn_gui.ui.screens import HomeScreen, ReadyScreen
+from ovpn_gui.ui.screens import (
+    CertificatesScreen,
+    HomeScreen,
+    ProxiesScreen,
+    ReadyScreen,
+    SettingsScreen,
+)
 from ovpn_gui.ui.switch_profile_sheet import SwitchProfileSheet
 
 
@@ -140,4 +146,52 @@ def test_mainwindow_opens_switch_sheet(qapp):
     assert not win._sheet.isVisible()  # выбор закрывает sheet
     win.close_switch_profile()
     assert not win._backdrop_sheet.isVisible()
+    win.deleteLater()
+
+
+def test_empty_screen_title_and_state(qapp):
+    proxies = ProxiesScreen()
+    assert proxies.title == "Proxies"
+    assert proxies._state_label.text() == "No proxies found"
+    certs = CertificatesScreen()
+    assert certs.title == "Certificates & Tokens"
+    assert certs._state_label.text() == "No external certificates found"
+    proxies.deleteLater()
+    certs.deleteLater()
+
+
+def test_empty_screen_fab_emits(qapp):
+    screen = ProxiesScreen()
+    clicks = []
+    screen.fabClicked.connect(lambda: clicks.append(1))
+    screen._fab.click()
+    assert clicks == [1]
+    screen.deleteLater()
+
+
+def test_settings_device_id_generated(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    screen = SettingsScreen()
+    did = screen.device_id()
+    assert did
+    assert screen.device_id() == did
+    assert screen._device_field.text() == did
+    screen.deleteLater()
+
+
+def test_settings_appearance_navigates(qapp):
+    screen = SettingsScreen()
+    requests = []
+    screen.openScreenRequested.connect(requests.append)
+    screen._appearance_btn.click()
+    assert requests == ["appearance"]
+    screen.deleteLater()
+
+
+def test_mainwindow_registers_screens(qapp):
+    win = MainWindow()
+    for name in ("proxies", "certificates", "settings"):
+        assert name in win._screens
+    win.push("settings")
+    assert win.current_screen_name() == "settings"
     win.deleteLater()

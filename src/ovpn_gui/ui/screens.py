@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import uuid
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -17,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..models import ConfigInfo, ConnectionState
-from .widgets import Card, PillButton, StatusDot
+from .widgets import Card, CopyField, PillButton, SectionButton, StatusDot
 
 
 class Screen(QWidget):
@@ -252,3 +253,150 @@ class ReadyScreen(Screen):
             self.disconnectClicked.emit()
         else:
             self.connectClicked.emit()
+
+
+class EmptyScreen(Screen):
+    """Экран пустого состояния (§3.4): иконка, заголовок состояния, описание и FAB.
+
+    title задаёт заголовок окна, state_title — заголовок состояния внутри экрана.
+    """
+
+    fabClicked = Signal()
+
+    def __init__(self, title: str, description: str, state_title: str | None = None, parent=None):
+        super().__init__(parent)
+        self.title = title
+        self.home = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
+
+        layout.addStretch(1)
+
+        icon = QLabel("🛡")
+        icon.setStyleSheet("font-size: 56px;")
+        icon.setAlignment(Qt.AlignCenter)
+        layout.addWidget(icon)
+
+        self._state_label = QLabel(state_title if state_title is not None else title)
+        self._state_label.setObjectName("section-title")
+        self._state_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self._state_label)
+
+        self._description_label = QLabel(description)
+        self._description_label.setObjectName("muted")
+        self._description_label.setWordWrap(True)
+        self._description_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self._description_label)
+
+        layout.addStretch(2)
+
+        self._fab = QPushButton("+")
+        self._fab.setObjectName("fab")
+        self._fab.setCursor(Qt.PointingHandCursor)
+        self._fab.clicked.connect(self.fabClicked)
+        layout.addWidget(self._fab, alignment=Qt.AlignRight)
+
+
+class ProxiesScreen(EmptyScreen):
+    """Пустой экран Proxies (§3.4)."""
+
+    def __init__(self, parent=None):
+        super().__init__(
+            title="Proxies",
+            state_title="No proxies found",
+            description="No proxies found — proxies let you route VPN traffic through an intermediary.",
+            parent=parent,
+        )
+
+
+class CertificatesScreen(EmptyScreen):
+    """Пустой экран Certificates & Tokens (§3.4)."""
+
+    def __init__(self, parent=None):
+        super().__init__(
+            title="Certificates & Tokens",
+            state_title="No external certificates found",
+            description="No external certificates found — import smart-card / certificate profiles.",
+            parent=parent,
+        )
+
+
+class SettingsScreen(Screen):
+    """Экран настроек (§3.5): Device ID, подразделы, Disconnect Shortcut."""
+
+    title = "Settings"
+    home = False
+
+    openScreenRequested = Signal(str)
+
+    #: подразделы; «Appearance» ведёт на экран, остальные — no-op (D5)
+    _SECTIONS = ("General", "Launch Preferences", "Appearance", "Advanced Settings")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(16)
+
+        device_card = Card()
+        device_layout = QVBoxLayout(device_card)
+        device_layout.setContentsMargins(16, 16, 16, 16)
+        device_layout.setSpacing(8)
+
+        device_title = QLabel("Device ID")
+        device_title.setObjectName("section-title")
+        device_layout.addWidget(device_title)
+
+        self._device_field = CopyField(self.device_id())
+        device_layout.addWidget(self._device_field)
+
+        layout.addWidget(device_card)
+
+        sections_card = Card()
+        sections_layout = QVBoxLayout(sections_card)
+        sections_layout.setContentsMargins(0, 8, 0, 8)
+        sections_layout.setSpacing(0)
+
+        self._appearance_btn = None
+        for text in self._SECTIONS:
+            btn = SectionButton(text)
+            btn.clicked.connect(lambda _=False, t=text: self._on_section(t))
+            sections_layout.addWidget(btn)
+            if text == "Appearance":
+                self._appearance_btn = btn
+
+        update_btn = SectionButton("Software Update  0.1.0")
+        sections_layout.addWidget(update_btn)
+
+        layout.addWidget(sections_card)
+
+        quick_card = Card()
+        quick_layout = QVBoxLayout(quick_card)
+        quick_layout.setContentsMargins(0, 8, 0, 8)
+
+        self._shortcut_btn = SectionButton("Set Disconnect Shortcut ↗")
+        self._shortcut_btn.clicked.connect(lambda: None)
+        quick_layout.addWidget(self._shortcut_btn)
+
+        layout.addWidget(quick_card)
+        layout.addStretch(1)
+
+    def _device_id(self) -> str:
+        """UUID4, один раз создаётся и хранится в QSettings (D7)."""
+        settings = QSettings("ovpn3-gui", "ovpn3-gui")
+        value = settings.value("device_id", type=str) or ""
+        if not value:
+            value = uuid.uuid4().hex[:16]
+            settings.setValue("device_id", value)
+        return value
+
+    def device_id(self) -> str:
+        """Публичный доступ к Device ID (для тестов)."""
+        return self._device_id()
+
+    def _on_section(self, text: str) -> None:
+        if text == "Appearance":
+            self.openScreenRequested.emit("appearance")
