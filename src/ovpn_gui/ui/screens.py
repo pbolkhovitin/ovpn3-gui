@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import os
+import shutil
 import uuid
+from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtCore import QFileSystemWatcher, QSettings, Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import settings
+from .. import config, settings
 from ..models import ConfigInfo, ConnectionState
 from .style import DARK, apply_theme
 from .widgets import Card, CopyField, PillButton, SectionButton, StatusDot, Toggle
@@ -323,6 +326,115 @@ class CertificatesScreen(EmptyScreen):
             description="No external certificates found — import smart-card / certificate profiles.",
             parent=parent,
         )
+
+
+class LogScreen(Screen):
+    """Экран просмотра логов (§3.7): tail локального лог-файла + follow (D1).
+
+    Читает последние ~500 строк `log_path` (по умолчанию `config.LOG_FILE`),
+    перечитывает по `QFileSystemWatcher`, если не нажата Pause.
+    Export копирует файл целиком, Clear очищает виджет.
+    """
+
+    title = "Logs"
+    home = False
+
+    #: сколько последних строк держим в виджете
+    _TAIL_LINES = 500
+
+    #: сколько байт от конца файла читать при tail-чтении
+    _TAIL_CHUNK = 32 * 1024
+
+    def __init__(self, parent=None, log_path=None):
+        super().__init__(parent)
+        self._log_path = Path(log_path) if log_path is not None else config.LOG_FILE
+        self._paused = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(16)
+
+        self._log = QPlainTextEdit()
+        self._log.setObjectName("log")
+        self._log.setReadOnly(True)
+        self._log.setPlaceholderText("[You don't have any logs yet]")
+        layout.addWidget(self._log, 1)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self._pause_btn = QPushButton("Pause")
+        self._pause_btn.setObjectName("secondary")
+        self._pause_btn.clicked.connect(self._on_pause)
+        row.addWidget(self._pause_btn, 1)
+
+        self._export_btn = QPushButton("↑ Export File")
+        self._export_btn.setObjectName("secondary")
+        self._export_btn.clicked.connect(self._on_export)
+        row.addWidget(self._export_btn, 1)
+
+        self._clear_btn = QPushButton("🗑 Clear")
+        self._clear_btn.setObjectName("secondary")
+        self._clear_btn.clicked.connect(self.clear_log)
+        row.addWidget(self._clear_btn, 1)
+        layout.addLayout(row)
+
+        self._watcher = QFileSystemWatcher(self)
+        self._watcher.fileChanged.connect(self._on_file_changed)
+        if self._log_path.exists():
+            self._watcher.addPath(str(self._log_path))
+
+    def on_shown(self) -> None:
+        """Обновление при открытии экрана."""
+        self._reload()
+
+    def _reload(self) -> None:
+        """Перечитать хвост лог-файла, обновить виджет и удержать скролл внизу."""
+        self._log.setPlainText(self._read_tail())
+        bar = self._log.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def _read_tail(self) -> str:
+        """Последние ~500 строк файла (seek к концу, без чтения всего файла)."""
+        if not self._log_path.exists():
+            return ""
+        try:
+            size = self._log_path.stat().st_size
+            if size == 0:
+                return ""
+            pos = max(0, size - self._TAIL_CHUNK)
+            with self._log_path.open("r", encoding="utf-8", errors="replace") as fh:
+                fh.seek(pos)
+                data = fh.read()
+        except OSError:
+            return ""
+        lines = data.splitlines()
+        if pos > 0:
+            lines = lines[1:]  # отбросить неполную первую строку чанка
+        return "\n".join(lines[-self._TAIL_LINES:])
+
+    def _on_file_changed(self, _path=None) -> None:
+        """Файл лога изменился — перечитать, если не на паузе."""
+        if not self._paused:
+            self._reload()
+
+    def _on_pause(self) -> None:
+        self._paused = not self._paused
+        self._pause_btn.setText("Resume" if self._paused else "Pause")
+
+    def clear_log(self) -> None:
+        """Очистить текстовый виджет (кнопка Clear, доступно и для тестов)."""
+        self._log.clear()
+
+    def _on_export(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Log", "openvpn3-gui.log", "Log (*.log *.txt)"
+        )
+        if not path:
+            return
+        try:
+            shutil.copyfile(self._log_path, path)
+        except OSError:
+            Path(path).touch()
 
 
 class SettingsScreen(Screen):

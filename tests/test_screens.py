@@ -13,6 +13,7 @@ from ovpn_gui.ui.screens import (
     AppearanceScreen,
     CertificatesScreen,
     HomeScreen,
+    LogScreen,
     ProxiesScreen,
     ReadyScreen,
     SettingsScreen,
@@ -237,3 +238,70 @@ def test_appearance_toggle_confirm(qapp, monkeypatch, tmp_path):
     screen._toggle.click()
     assert not settings.confirm_disconnect()
     screen.deleteLater()
+
+
+def test_log_loads_tail(qapp, tmp_path):
+    log_file = tmp_path / "ovpn3-gui.log"
+    log_file.write_text("\n".join(f"line {i}" for i in range(600)) + "\n")
+    screen = LogScreen(log_path=log_file)
+    screen._reload()
+    text = screen._log.toPlainText()
+    assert text
+    assert "line 599" in text
+    screen.deleteLater()
+
+
+def test_log_pause_toggles(qapp, tmp_path):
+    log_file = tmp_path / "ovpn3-gui.log"
+    log_file.write_text("one\n")
+    screen = LogScreen(log_path=log_file)
+    screen._reload()
+    assert screen._log.toPlainText() == "one"
+
+    screen._pause_btn.click()
+    assert screen._paused
+    assert screen._pause_btn.text() == "Resume"
+
+    with log_file.open("a") as fh:
+        fh.write("two\n")
+    screen._on_file_changed()
+    assert "two" not in screen._log.toPlainText()
+
+    screen._pause_btn.click()
+    assert not screen._paused
+    assert screen._pause_btn.text() == "Pause"
+    screen._reload()
+    assert "two" in screen._log.toPlainText()
+    screen.deleteLater()
+
+
+def test_log_clear(qapp, tmp_path):
+    log_file = tmp_path / "ovpn3-gui.log"
+    log_file.write_text("some log\n")
+    screen = LogScreen(log_path=log_file)
+    screen._reload()
+    assert screen._log.toPlainText()
+    screen._clear_btn.click()
+    assert screen._log.toPlainText() == ""
+    screen.deleteLater()
+
+
+def test_log_export(qapp, tmp_path, monkeypatch):
+    log_file = tmp_path / "ovpn3-gui.log"
+    log_file.write_text("export me\n")
+    dst = tmp_path / "export.log"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(dst), ""))
+    )
+    screen = LogScreen(log_path=log_file)
+    screen._export_btn.click()
+    assert dst.exists()
+    assert dst.read_text() == "export me\n"
+    screen.deleteLater()
+
+
+def test_mainwindow_help_opens_logs(qapp):
+    win = MainWindow()
+    win._header.helpClicked.emit()
+    assert win.current_screen_name() == "log"
+    win.deleteLater()

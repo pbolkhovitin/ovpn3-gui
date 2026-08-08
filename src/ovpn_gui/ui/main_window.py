@@ -19,6 +19,7 @@ from .screens import (
     AppearanceScreen,
     CertificatesScreen,
     HomeScreen,
+    LogScreen,
     ProxiesScreen,
     Screen,
     SettingsScreen,
@@ -175,6 +176,7 @@ class MainWindow(QMainWindow):
         self._header = HeaderBar()
         self._header.navClicked.connect(self._on_nav_clicked)
         self._header.homeClicked.connect(self.show_home)
+        self._header.helpClicked.connect(lambda: self.push("log"))
         vbox.addWidget(self._header)
 
         self._stack = QStackedWidget()
@@ -206,6 +208,7 @@ class MainWindow(QMainWindow):
         settings_screen.openScreenRequested.connect(self.push)
         self.register_screen("settings", settings_screen)
         self.register_screen("appearance", AppearanceScreen())
+        self.register_screen("log", LogScreen())
         self.show_home()
         self._position_overlays()
 
