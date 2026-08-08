@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QSettings
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -19,11 +20,43 @@ from .ui.main_window import MainWindow
 from .ui.style import QSS
 from .ui.tray import TrayIcon
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
 log = logging.getLogger("ovpn_gui")
+
+
+def setup_logging(debug: bool, log_file: Path | None = None) -> None:
+    """Настройка лога: консоль + файл (~/.cache/ovpn3-gui.log по умолчанию).
+
+    Файл всегда пишется с подробностью отладки; консоль — INFO (или DEBUG
+    при --debug). Подробности в логе-файле не зависят от --debug.
+    """
+    root = logging.getLogger("ovpn_gui")
+    root.setLevel(logging.DEBUG)
+    root.handlers.clear()
+
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    stream = logging.StreamHandler()
+    stream.setLevel(logging.DEBUG if debug else logging.INFO)
+    stream.setFormatter(fmt)
+    root.addHandler(stream)
+
+    path = log_file or config.LOG_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fh = logging.FileHandler(path, encoding="utf-8")
+        fh.setLevel(logging.DEBUG)  # файл всегда максимально подробный
+        fh.setFormatter(fmt)
+        root.addHandler(fh)
+        log.info("лог пишется в %s", path)
+    except OSError as e:
+        log.warning("не удалось открыть файл лога %s: %s", path, e)
+
+    def excepthook(exc_type, exc, tb):
+        logging.getLogger("ovpn_gui").critical("unhandled exception",
+                                               exc_info=(exc_type, exc, tb))
+        sys.__excepthook__(exc_type, exc, tb)
+
+    sys.excepthook = excepthook
 
 
 class AppBundle:
@@ -139,6 +172,13 @@ def main() -> int:
     if not _acquire_single_instance():
         return 0
 
+    argv = sys.argv[1:]
+    debug = "--debug" in argv
+    log_file = None
+    if "--log-file" in argv:
+        log_file = Path(argv[argv.index("--log-file") + 1])
+    setup_logging(debug, log_file)
+
     app = QApplication(sys.argv)
     app.setApplicationName("ovpn3-gui")
     app.setOrganizationName("ovpn3-gui")
@@ -146,7 +186,7 @@ def main() -> int:
     app.setStyleSheet(QSS)
 
     dbus_thread = DbusThread()
-    bundle = AppBundle(app, dbus_thread, autostart="--autostart" in sys.argv)
+    bundle = AppBundle(app, dbus_thread, autostart="--autostart" in argv)
     dbus_thread.start()
 
     return app.exec()

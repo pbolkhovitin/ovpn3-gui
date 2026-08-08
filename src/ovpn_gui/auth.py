@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 
 from PySide6.QtCore import QObject, QThread, Signal
@@ -9,6 +10,8 @@ from dbus_next import BusType
 from dbus_next.aio import MessageBus
 
 from .dbus_client import AuthRequest, ConfigDBusClient, OpenVPN3SessionClient
+
+log = logging.getLogger("ovpn_gui.auth")
 
 
 class DbusThread(QThread):
@@ -77,11 +80,14 @@ class AuthController(QObject):
     def _on_fetched(self, future, session_name: str) -> None:
         try:
             req: AuthRequest | None = future.result()
-        except Exception:
+        except Exception as e:  # noqa: BLE001
+            log.warning("не удалось получить auth-запрос: %s", e)
             req = None
         if req is not None:
             if session_name:
                 req.session_name = session_name
+            log.info("auth-запрос для %s: %s", req.session_name,
+                     [e[3] for e in req.elements])
             self.authRequired.emit(req)
 
     def submit(self, req: AuthRequest, values: dict[str, str]) -> None:
@@ -105,6 +111,7 @@ class AuthController(QObject):
         try:
             future.result()
             ok = True
-        except Exception:
-            ok = False
+        except Exception as e:  # noqa: BLE001
+            log.warning("не удалось отправить креды (%s): %s", session_path, e)
+        log.info("креды отправлены для %s: ok=%s", session_path, ok)
         self.authSubmitted.emit(session_path, ok)

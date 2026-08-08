@@ -19,3 +19,6 @@ AUTOSTART_EXEC = Path.home() / ".local" / "bin" / "ovpn3-gui"
 # Single-instance (D5).
 LOCK_FILE = Path.home() / ".cache" / "ovpn3-gui.lock"
 SOCKET_NAME = "ovpn3-gui"
+
+# Лог для отладки.
+LOG_FILE = Path.home() / ".cache" / "ovpn3-gui.log"

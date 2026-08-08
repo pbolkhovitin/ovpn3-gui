@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 import shlex
 import subprocess
 
 from .models import ConfigInfo
+
+log = logging.getLogger("ovpn_gui.cli")
 
 
 class OpenVPN3Error(RuntimeError):
@@ -15,13 +18,17 @@ class OpenVPN3Error(RuntimeError):
 
 
 def run_cmd(args: list[str], timeout: float = 30.0) -> tuple[str, str]:
+    cmd = " ".join(shlex.quote(a) for a in args)
+    log.debug("openvpn3 %s", cmd)
     p = subprocess.run(
         ["openvpn3", *args], capture_output=True, text=True, timeout=timeout
     )
     if p.returncode != 0:
+        log.warning("openvpn3 %s -> rc=%d stderr=%r", cmd, p.returncode, p.stderr[:500])
         raise OpenVPN3Error(
             p.returncode, " ".join(shlex.quote(a) for a in args), p.stderr
         )
+    log.debug("openvpn3 %s -> rc=0", cmd)
     return p.stdout, p.stderr
 
 

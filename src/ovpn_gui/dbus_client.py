@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
+
+log = logging.getLogger("ovpn_gui.dbus")
 
 BUS_NAME = "net.openvpn.v3.sessions"
 MGR_PATH = "/net/openvpn/v3/sessions"
@@ -72,12 +75,17 @@ class OpenVPN3SessionClient:
         return (await self._get_proxy(BUS_NAME, session_path)).get_interface(BUS_NAME)
 
     async def new_tunnel(self, config_path: str) -> str:
+        log.debug("NewTunnel(%s)", config_path)
         iface = await self._manager_iface()
-        return await iface.call_new_tunnel(config_path)
+        path = await iface.call_new_tunnel(config_path)
+        log.debug("NewTunnel -> %s", path)
+        return path
 
     async def fetch_available(self) -> list[str]:
         iface = await self._manager_iface()
-        return await iface.call_fetch_available_sessions()
+        paths = await iface.call_fetch_available_sessions()
+        log.debug("FetchAvailableSessions -> %s", paths)
+        return paths
 
     async def get_status(self, session_path: str) -> tuple[int, int, str]:
         return await (await self._session_iface(session_path)).get_status()
@@ -98,7 +106,8 @@ class OpenVPN3SessionClient:
         iface = await self._session_iface(session_path)
         try:
             groups = await iface.call_user_input_queue_get_type_group()
-        except Exception:
+        except Exception as e:  # noqa: BLE001
+            log.debug("auth: нет запроса (groups: %s)", e)
             return None
         elements: list[tuple[int, int, int, str, str, bool]] = []
         for group, typ in groups:
@@ -111,19 +120,26 @@ class OpenVPN3SessionClient:
                     break
         if not elements:
             return None
-        return AuthRequest(session_path, await iface.get_config_name(), elements)
+        req = AuthRequest(session_path, await iface.get_config_name(), elements)
+        log.debug("auth request %s: %s", session_path, [e[3] for e in elements])
+        return req
 
     async def provide_input(self, session_path: str, group: int, typ: int, idx: int, value: str) -> None:
+        log.debug("UserInputProvide(%s, g=%d t=%d i=%d, len=%d)",
+                  session_path, group, typ, idx, len(value))
         iface = await self._session_iface(session_path)
         await iface.call_user_input_provide(group, typ, idx, value)
 
     async def connect(self, session_path: str) -> None:
+        log.debug("Connect(%s)", session_path)
         await (await self._session_iface(session_path)).call_connect()
 
     async def disconnect(self, session_path: str) -> None:
+        log.debug("Disconnect(%s)", session_path)
         await (await self._session_iface(session_path)).call_disconnect()
 
     async def restart(self, session_path: str) -> None:
+        log.debug("Restart(%s)", session_path)
         await (await self._session_iface(session_path)).call_restart()
 
     async def pause(self, session_path: str) -> None:

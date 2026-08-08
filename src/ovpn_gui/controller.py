@@ -144,6 +144,7 @@ class ConnectionManager(QObject):
     def _on_session_gone(self, name: str) -> None:
         if name not in self._sessions:
             return
+        log.info("сессия %s удалена (обрыв/ошибка)", name)
         self._sessions.pop(name, None)
         self._pending_disconnect.discard(name)
         if self._states.get(name) not in (None, ConnectionState.DISCONNECTED):
@@ -157,6 +158,8 @@ class ConnectionManager(QObject):
             return
         if new == self._states.get(name):
             return
+        log.info("статус %s: %s -> %s (major=%d minor=%d)",
+                 name, self._states.get(name), new, major, minor)
         self._states[name] = new
         self.stateChanged.emit(name, new)
         if name in self._pending_disconnect and new in (
@@ -192,6 +195,7 @@ class ConnectionManager(QObject):
     def connect(self, name: str) -> None:
         if name in self._sessions:
             return
+        log.info("подключение %s", name)
         fut = self._thread.submit(self._connect_coro(name))
         fut.add_done_callback(lambda f: self._cb_connect(name, f))
 
@@ -212,8 +216,10 @@ class ConnectionManager(QObject):
 
     def _on_connect_done(self, name: str, ok: bool, err: str, path: str) -> None:
         if not ok:
+            log.warning("подключение %s не удалось: %s", name, err)
             self.error.emit(f"Не удалось подключить «{name}»: {err}")
             return
+        log.info("сессия %s создана: %s", name, path)
         self._sessions[name] = path
         self._states[name] = ConnectionState.CONNECTING
         self.stateChanged.emit(name, ConnectionState.CONNECTING)
@@ -222,6 +228,7 @@ class ConnectionManager(QObject):
         path = self._sessions.get(name)
         if path is None:
             return
+        log.info("отключение %s", name)
         self._pending_disconnect.add(name)
         fut = self._thread.submit(self._dbus.disconnect(path))
         fut.add_done_callback(lambda f: self._cb_disconnect(name, f))
@@ -239,6 +246,7 @@ class ConnectionManager(QObject):
         path = self._sessions.get(name)
         if path is None:
             return
+        log.info("рестарт %s", name)
         fut = self._thread.submit(self._dbus.restart(path))
         fut.add_done_callback(lambda f: self._cb_control(name, f))
 
@@ -267,12 +275,15 @@ class ConnectionManager(QObject):
         self._configs = {c.name: c for c in cfgs}
         for name in list(self._sessions):
             if name not in self._configs:
+                log.info("конфиг %s удалён — сессия сброшена", name)
                 self._sessions.pop(name)
                 self._states.pop(name, None)
                 self._pending_disconnect.discard(name)
+        log.debug("конфиги обновлены: %s", [c.name for c in cfgs])
         self.configListChanged.emit(cfgs)
 
     def import_config(self, path: str, name: str) -> None:
+        log.info("импорт конфига %s из %s", name, path)
         self._pool.start(_Closure(
             lambda: self._import_sync(path, name),
             lambda _: self._configsRx.emit(self._cli.list_configs()),
@@ -287,6 +298,7 @@ class ConnectionManager(QObject):
         self._cli.import_config(path, name)
 
     def remove_config(self, name: str) -> None:
+        log.info("удаление конфига %s", name)
         self._pool.start(_Closure(
             lambda: self._remove_sync(name),
             lambda _: self._configsRx.emit(self._cli.list_configs()),
