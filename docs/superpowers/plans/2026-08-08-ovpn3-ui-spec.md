@@ -1,5 +1,7 @@
 # OpenVPN3 GUI — Доработка UI под спецификацию OpenVPN Connect v3.9.0 (Dark Theme)
 
+> **Статус: ВЫПОЛНЕНО.** Все 9 задач реализованы subagent-driven (коммиты 927a86e…cb14b3d). `91 passed`, ruff чист, offscreen smoke без ошибок. Ручной GNOME-чек-лист — на пользователе.
+
 > **Исполнение:** subagent-driven, свежий саб-агент на задачу, ревью между задачами. Спека: `openvpn_connect_ui_spec.md`.
 
 **Цель:** перевести текущее приложение (светлое, 760×480, список конфигов) в компактный тёмный UI **380×680** по дизайн-системе спецификации: экранная навигация (drawer), «Ready to connect», Switch Profile, Settings/Appearance, Log viewer, Edit Profile, пустые экраны Proxies/Certificates. URL/Cloud-подключение — заглушка, остальное — рабочее.
