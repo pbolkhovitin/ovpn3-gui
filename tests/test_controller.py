@@ -56,12 +56,22 @@ class FakeConfigClient:
     def __init__(self, paths=None):
         self.paths = paths or []
         self.removed = []
+        self.fetched = []
 
     async def lookup(self, name):
-        return self.paths
+        if isinstance(self.paths, list):
+            return self.paths
+        return self.paths.get(name, [])
 
     async def remove(self, path):
         self.removed.append(path)
+
+    async def fetch(self, path):
+        self.fetched.append(path)
+        return (
+            "remote client.signal.lc 11597 udp\n"
+            "<auth-user-pass>\nmyuser\nmysecret\n</auth-user-pass>"
+        )
 
 
 class FakeAuth(QObject):
@@ -240,6 +250,29 @@ def test_import_replaces_duplicates(manager):
     manager._cli = Cli()
     manager._import_sync("/tmp/a.ovpn", "cfg")
     assert manager._cfg.removed == ["/cfg/1", "/cfg/2"]
+
+
+def test_rename_config(manager):
+    manager._cfg = FakeConfigClient(paths={
+        "old": ["/cfg/old1", "/cfg/old2"],
+        "new": [],
+    })
+
+    class Cli:
+        def __init__(self):
+            self.imports = []
+
+        def import_config(self, path, name):
+            self.imports.append((path, name))
+
+        def remove_config_by_path(self, path):
+            pass
+
+    manager._cli = Cli()
+    manager._rename_sync("old", "new")
+    assert manager._cfg.fetched == ["/cfg/old1"]
+    assert [i[1] for i in manager._cli.imports] == ["new"]
+    assert manager._cfg.removed == ["/cfg/old1", "/cfg/old2"]
 
 
 def test_active_profile_prefers_last_used(manager, tmp_path, monkeypatch):

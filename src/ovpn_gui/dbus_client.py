@@ -166,6 +166,14 @@ class ConfigDBusClient:
     async def lookup(self, name: str) -> list[str]:
         return await (await self._manager_iface()).call_lookup_config_name(name)
 
+    async def fetch(self, path: str) -> str:
+        """Текст профиля конфига (метод Fetch на объекте, возвращает s)."""
+        proxy = self._bus.get_proxy_object(
+            CFG_BUS_NAME, path, await self._bus.introspect(CFG_BUS_NAME, path)
+        )
+        iface = proxy.get_interface(CFG_BUS_NAME)
+        return await iface.call_fetch()
+
     async def fetch_all(self) -> list[str]:
         return await (await self._manager_iface()).call_fetch_available_configs()
 

@@ -12,6 +12,7 @@ from ovpn_gui.ui.main_window import MainWindow
 from ovpn_gui.ui.screens import (
     AppearanceScreen,
     CertificatesScreen,
+    EditProfileScreen,
     HomeScreen,
     LogScreen,
     ProxiesScreen,
@@ -84,6 +85,57 @@ def test_ready_switch_profile_emits(qapp):
     screen.switchProfileRequested.connect(lambda: emitted.append(1))
     screen._switch_btn.click()
     assert emitted == [1]
+    screen.deleteLater()
+
+
+def test_ready_edit_emits(qapp):
+    screen = ReadyScreen()
+    emitted = []
+    screen.editRequested.connect(lambda: emitted.append(1))
+    screen._edit_btn.click()
+    assert emitted == [1]
+    screen.deleteLater()
+
+
+def test_edit_parses_profile(qapp):
+    screen = EditProfileScreen()
+    text = (
+        "remote client.signal.lc 11597 udp\n"
+        "<auth-user-pass>\nmyuser\nmysecret\n</auth-user-pass>\n"
+        "cipher AES-128-CBC\n"
+    )
+    screen.set_profile(text, "bolhovitin_p", "/net/openvpn/v3/configuration/1")
+    assert screen.current_name() == "bolhovitin_p"
+    assert screen.current_host() == "client.signal.lc"
+    assert screen.current_username() == "myuser"
+    assert screen._id_field.text() == "/net/openvpn/v3/configuration/1"
+    screen.deleteLater()
+
+
+def test_edit_save_emits(qapp):
+    screen = EditProfileScreen()
+    screen.set_profile("remote client.signal.lc 11597 udp", "cfg", "/p")
+    screen._name_edit.setText("new-name")
+    screen._password_edit.setText("pass")
+    saved = []
+    screen.saveRequested.connect(lambda n, p: saved.append((n, p)))
+    screen._save_btn.click()
+    assert saved == [("new-name", "pass")]
+    screen.deleteLater()
+
+
+def test_edit_delete_confirms(qapp, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    screen = EditProfileScreen()
+    screen.set_profile("remote host.example 1194 udp", "cfg", "/p")
+    deleted = []
+    screen.deleteRequested.connect(lambda n: deleted.append(n))
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes)
+    )
+    screen._delete_btn.click()
+    assert deleted == ["cfg"]
     screen.deleteLater()
 
 

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .screens import (
     AppearanceScreen,
     CertificatesScreen,
+    EditProfileScreen,
     HomeScreen,
     LogScreen,
     ProxiesScreen,
@@ -209,6 +210,7 @@ class MainWindow(QMainWindow):
         self.register_screen("settings", settings_screen)
         self.register_screen("appearance", AppearanceScreen())
         self.register_screen("log", LogScreen())
+        self.register_screen("edit", EditProfileScreen())
         self.show_home()
         self._position_overlays()
 

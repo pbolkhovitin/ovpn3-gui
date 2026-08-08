@@ -75,6 +75,10 @@ class FakeIface:
     async def call_remove(self):
         self.calls.append(("remove",))
 
+    async def call_fetch(self):
+        self.calls.append(("fetch",))
+        return "remote client.signal.lc 11597 udp\n<auth-user-pass>\nmyuser\nmysecret\n</auth-user-pass>"
+
 
 class FakeIntro:
     def __init__(self, names):
@@ -170,3 +174,16 @@ def test_config_remove_uses_dbus():
     cfg = ConfigDBusClient(bus)
     asyncio.run(cfg.remove("/net/openvpn/v3/configuration/1"))
     assert bus.iface("/net/openvpn/v3/configuration/1").calls == [("remove",)]
+
+
+def test_config_fetch():
+    from ovpn_gui.dbus_client import ConfigDBusClient
+
+    bus = FakeBus()
+    cfg = ConfigDBusClient(bus)
+    text = asyncio.run(cfg.fetch("/net/openvpn/v3/configuration/1"))
+    assert text == (
+        "remote client.signal.lc 11597 udp\n"
+        "<auth-user-pass>\nmyuser\nmysecret\n</auth-user-pass>"
+    )
+    assert bus.iface("/net/openvpn/v3/configuration/1").calls == [("fetch",)]

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import subprocess
+import tempfile
 import traceback
 
 from PySide6.QtCore import QObject, QRunnable, QSettings, QThreadPool, QTimer, Signal
@@ -420,6 +422,41 @@ class ConnectionManager(QObject):
     def _remove_sync(self, name: str) -> None:
         for p in self._lookup_config_paths(name):
             self._remove_config_path_sync(p)
+
+    def rename_config(self, old: str, new: str) -> None:
+        log.info("переименование конфига %s -> %s", old, new)
+        self._pool.start(_Closure(
+            lambda: self._rename_sync(old, new),
+            lambda _: self._configsRx.emit(self._cli.list_configs()),
+            lambda e: self._configFailRx.emit(f"Переименование «{old}» не удалось: {e}"),
+        ))
+
+    def _rename_sync(self, old: str, new: str) -> None:
+        """Переименование: текст профиля -> temp-файл -> import под новым именем -> удалить старый.
+
+        _import_sync уже удаляет существующие копии "new" перед импортом,
+        поэтому дубликаты не появляются.
+        """
+        if new == old:
+            return
+        text = self.profile_text(old)
+        fd, tmp = tempfile.mkstemp(prefix="ovpn-gui-", suffix=".ovpn", text=True)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            self._import_sync(tmp, new)
+        finally:
+            os.unlink(tmp)
+        for p in self._lookup_config_paths(old):
+            self._remove_config_path_sync(p)
+
+    def profile_text(self, name: str) -> str:
+        """Текст профиля по имени конфига (синхронно через D-Bus поток, timeout 10)."""
+        paths = self._lookup_config_paths(name)
+        if not paths:
+            raise RuntimeError(f"Конфиг «{name}» не найден")
+        fut = self._thread.submit(self._cfg.fetch(paths[0]))
+        return fut.result(timeout=10)
 
     def _remove_config_path_sync(self, path: str) -> None:
         fut = self._thread.submit(self._cfg.remove(path))

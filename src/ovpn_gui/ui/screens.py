@@ -14,8 +14,10 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -129,6 +131,7 @@ class ReadyScreen(Screen):
     connectClicked = Signal()
     disconnectClicked = Signal()
     switchProfileRequested = Signal()
+    editRequested = Signal()
 
     #: состояния, при которых primary-кнопка действует как «Disconnect»
     _DISCONNECT_STATES = (
@@ -188,6 +191,10 @@ class ReadyScreen(Screen):
         self._switch_btn = PillButton("Switch Profile")
         self._switch_btn.clicked.connect(self.switchProfileRequested)
         layout.addWidget(self._switch_btn)
+
+        self._edit_btn = PillButton("✏️")
+        self._edit_btn.clicked.connect(self.editRequested)
+        layout.addWidget(self._edit_btn)
 
         self._set_state(ConnectionState.DISCONNECTED)
 
@@ -258,6 +265,189 @@ class ReadyScreen(Screen):
             self.disconnectClicked.emit()
         else:
             self.connectClicked.emit()
+
+
+class EditProfileScreen(Screen):
+    """Экран редактирования профиля (§3.9).
+
+    Profile Name редактируется (переименование через saveRequested), остальные
+    поля read-only из текста профиля: Server Hostname (remote), Username (inline
+    <auth-user-pass>), Server Override — заглушка (D10), Private Key Password —
+    поле с 👁 без персиста (D2), Profile ID + копирование.
+    """
+
+    title = "Edit Profile"
+    home = False
+
+    saveRequested = Signal(str, str)   # (new_name, password)
+    deleteRequested = Signal(str)
+    passwordChanged = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._name = ""
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(16, 16, 16, 16)
+        content_layout.setSpacing(12)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self._profile_title = QLabel("")
+        self._profile_title.setObjectName("section-title")
+        top.addWidget(self._profile_title)
+        top.addStretch(1)
+        self._delete_btn = PillButton("🗑")
+        self._delete_btn.setToolTip("Удалить профиль")
+        self._delete_btn.clicked.connect(self._on_delete)
+        top.addWidget(self._delete_btn)
+        content_layout.addLayout(top)
+
+        content_layout.addWidget(self._field_label("Profile Name *"))
+        self._name_edit = QLineEdit()
+        content_layout.addWidget(self._name_edit)
+
+        content_layout.addWidget(self._field_label("Server Hostname"))
+        self._host_edit, row = self._lock_row()
+        content_layout.addWidget(row)
+
+        content_layout.addWidget(self._field_label("Server Override"))
+        self._override_edit = QLineEdit()
+        self._override_edit.setReadOnly(True)
+        self._override_edit.setEnabled(False)  # заглушка D10
+        content_layout.addWidget(self._override_edit)
+
+        content_layout.addWidget(self._field_label("Username *"))
+        self._username_edit, row = self._lock_row()
+        content_layout.addWidget(row)
+
+        content_layout.addWidget(self._field_label("Private Key Password"))
+        password_row = QHBoxLayout()
+        password_row.setSpacing(8)
+        self._password_edit = QLineEdit()
+        self._password_edit.setEchoMode(QLineEdit.Password)
+        self._password_edit.textChanged.connect(self.passwordChanged)
+        password_row.addWidget(self._password_edit, 1)
+        self._eye_btn = QPushButton("👁")
+        self._eye_btn.setObjectName("secondary")
+        self._eye_btn.setFixedWidth(44)
+        self._eye_btn.setToolTip("Показать/скрыть пароль")
+        self._eye_btn.clicked.connect(self._toggle_password)
+        password_row.addWidget(self._eye_btn)
+        content_layout.addLayout(password_row)
+
+        content_layout.addWidget(self._field_label("Profile ID"))
+        self._id_field = CopyField()
+        content_layout.addWidget(self._id_field)
+
+        content_layout.addStretch(1)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+
+        footer = QWidget()
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(16, 8, 16, 16)
+        self._save_btn = QPushButton("Save Changes")
+        self._save_btn.clicked.connect(self._on_save)
+        footer_layout.addWidget(self._save_btn)
+        layout.addWidget(footer)
+
+    # ---- вёрстка ----
+
+    @staticmethod
+    def _field_label(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("muted")
+        return label
+
+    @staticmethod
+    def _lock_row() -> tuple[QLineEdit, QWidget]:
+        """Read-only поле с замочком 🔒 слева (спека §2.2), текст остаётся сырым."""
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        lock = QLabel("🔒")
+        lock.setObjectName("muted")
+        layout.addWidget(lock)
+        edit = QLineEdit()
+        edit.setReadOnly(True)
+        layout.addWidget(edit, 1)
+        return edit, row
+
+    # ---- данные (заполнение из текста профиля) ----
+
+    def set_profile(self, profile_text: str, config_name: str, config_path: str) -> None:
+        """Парсит profile_text и заполняет поля формы.
+
+        remote <host> -> Server Hostname; первая строка после <auth-user-pass>
+        -> Username; Profile Name = config_name; Profile ID = config_path.
+        Отсутствующие значения заменяются на «—».
+        """
+        self._name = config_name
+        self._profile_title.setText(config_name)
+        self._name_edit.setText(config_name)
+        self._host_edit.setText(self._parse_remote(profile_text))
+        self._override_edit.setText("—")
+        self._username_edit.setText(self._parse_username(profile_text))
+        self._password_edit.clear()
+        self._id_field.set_text(config_path)
+
+    @staticmethod
+    def _parse_remote(profile_text: str) -> str:
+        for line in profile_text.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == "remote":
+                return parts[1]
+        return "—"
+
+    @staticmethod
+    def _parse_username(profile_text: str) -> str:
+        lines = profile_text.splitlines()
+        for i, line in enumerate(lines):
+            if line.strip() == "<auth-user-pass>":
+                for nxt in lines[i + 1:]:
+                    s = nxt.strip()
+                    if s:
+                        return s if not s.startswith("</") else "—"
+                return "—"
+        return "—"
+
+    def current_name(self) -> str:
+        return self._name_edit.text().strip()
+
+    def current_host(self) -> str:
+        return self._host_edit.text()
+
+    def current_username(self) -> str:
+        return self._username_edit.text()
+
+    # ---- действия ----
+
+    def _toggle_password(self) -> None:
+        mode = QLineEdit.Normal if self._password_edit.echoMode() == QLineEdit.Password else QLineEdit.Password
+        self._password_edit.setEchoMode(mode)
+
+    def _on_save(self) -> None:
+        self.saveRequested.emit(self.current_name(), self._password_edit.text())
+
+    def _on_delete(self) -> None:
+        result = QMessageBox.question(
+            self,
+            "Delete Profile",
+            f"Delete profile «{self.current_name()}»?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if result == QMessageBox.Yes:
+            self.deleteRequested.emit(self._name)
 
 
 class EmptyScreen(Screen):

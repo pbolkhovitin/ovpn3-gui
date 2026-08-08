@@ -17,7 +17,7 @@ from ..dbus_client import AuthRequest
 class AuthDialog(QDialog):
     """Строит поля по элементам AuthRequest (name, prompt, hidden)."""
 
-    def __init__(self, req: AuthRequest, parent=None):
+    def __init__(self, req: AuthRequest, parent=None, default_password: str | None = None):
         super().__init__(parent)
         self.setWindowTitle(f"Авторизация — {req.session_name}")
         self.setMinimumWidth(360)
@@ -30,11 +30,15 @@ class AuthDialog(QDialog):
         layout.addWidget(hint)
 
         form = QFormLayout()
+        prefilled = False
         for _group, _typ, _idx, name, prompt, hidden in req.elements:
             edit = QLineEdit()
             if hidden:
                 edit.setEchoMode(QLineEdit.Password)
             edit.setPlaceholderText(prompt)
+            if not prefilled and hidden and default_password:
+                edit.setText(default_password)
+                prefilled = True
             form.addRow(prompt if prompt else name, edit)
             self._edits[name] = edit
         layout.addLayout(form)
