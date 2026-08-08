@@ -55,6 +55,7 @@ class TrayIcon(QSystemTrayIcon):
     disconnectRequested = Signal(str)
     showWindowRequested = Signal()
     quitRequested = Signal()
+    disconnectOnQuitToggled = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -74,6 +75,10 @@ class TrayIcon(QSystemTrayIcon):
         self._menu.addSeparator()
 
         self._config_menu = self._menu.addMenu("Конфигурации")
+        self._menu.addSeparator()
+        self._disconnect_on_quit = self._menu.addAction("Отключать VPN при выходе")
+        self._disconnect_on_quit.setCheckable(True)
+        self._disconnect_on_quit.toggled.connect(self.disconnectOnQuitToggled)
         self._menu.addSeparator()
         self._menu.addAction("Открыть окно").triggered.connect(
             lambda: self.showWindowRequested.emit()
@@ -98,6 +103,9 @@ class TrayIcon(QSystemTrayIcon):
     def set_configs(self, names: list[str]) -> None:
         self._configs = names
         self._rebuild_actions()
+
+    def set_disconnect_on_quit(self, enabled: bool) -> None:
+        self._disconnect_on_quit.setChecked(enabled)
 
     def _rebuild_actions(self) -> None:
         self._connect_action.setEnabled(

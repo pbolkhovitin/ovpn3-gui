@@ -8,13 +8,13 @@ from PySide6.QtCore import QObject, QThread, Signal
 from dbus_next import BusType
 from dbus_next.aio import MessageBus
 
-from .dbus_client import AuthRequest, OpenVPN3SessionClient
+from .dbus_client import AuthRequest, ConfigDBusClient, OpenVPN3SessionClient
 
 
 class DbusThread(QThread):
-    """QThread с asyncio-лупом, владеет MessageBus и OpenVPN3SessionClient.
+    """QThread с asyncio-лупом, владеет MessageBus и D-Bus клиентами.
 
-    Готовность сигналится сигналом `ready` с клиентом; любые корутины
+    Готовность сигналится сигналом `ready` с клиентом сессий; любые корутины
     исполняются потокобезопасно через `submit()` (asyncio.run_coroutine_threadsafe).
     """
 
@@ -25,6 +25,7 @@ class DbusThread(QThread):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready_evt = threading.Event()
         self.client: OpenVPN3SessionClient | None = None
+        self.config_client: ConfigDBusClient | None = None
 
     def run(self) -> None:
         self._loop = asyncio.new_event_loop()
@@ -35,6 +36,7 @@ class DbusThread(QThread):
     async def _setup(self) -> None:
         bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
         self.client = OpenVPN3SessionClient(bus)
+        self.config_client = ConfigDBusClient(bus)
         self._ready_evt.set()
         self.ready.emit(self.client)
 

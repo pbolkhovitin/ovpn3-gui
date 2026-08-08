@@ -288,3 +288,6 @@ class ConnectionManager(QObject):
 
     def session_path(self, name: str) -> str | None:
         return self._sessions.get(name)
+
+    def session_paths(self) -> dict[str, str]:
+        return dict(self._sessions)

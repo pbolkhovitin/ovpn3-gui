@@ -1,9 +1,152 @@
-"""Точка входа приложения.
+"""Точка входа: QApplication, single-instance, сборка компонентов, wiring."""
 
-Реализация перенесена в Task 6; здесь — минимальный стаб, чтобы пакет
-импортировался и консольный скрипт ovpn3-gui регистрировался.
-"""
+from __future__ import annotations
+
+import logging
+import sys
+
+from PySide6.QtCore import QLockFile, QSettings
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QApplication, QDialog, QSystemTrayIcon
+
+from . import config
+from .auth import AuthController, DbusThread
+from .cli import OpenVPN3Cli
+from .controller import ConnectionManager
+from .notifications import Notifier
+from .ui.auth_dialog import AuthDialog
+from .ui.main_window import MainWindow
+from .ui.style import QSS
+from .ui.tray import TrayIcon
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("ovpn_gui")
 
 
-def main() -> None:
-    raise SystemExit("ovpn3-gui: полная реализация в Task 6")
+class AppBundle:
+    """Сборка и связывание компонентов; manager создаётся по готовности D-Bus."""
+
+    def __init__(self, app, dbus_thread: DbusThread, *, autostart: bool = False, cli=None):
+        self.app = app
+        self.dbus_thread = dbus_thread
+        self.autostart = autostart
+        self.manager: ConnectionManager | None = None
+
+        self.window = MainWindow()
+        self.tray = TrayIcon()
+        self.notifier = Notifier(self.tray)
+        self.auth = AuthController(dbus_thread)
+        self.cli = cli or OpenVPN3Cli()
+
+        settings = QSettings()
+        self.disconnect_on_quit = settings.value("disconnect_on_quit", False, type=bool)
+        self.tray.set_disconnect_on_quit(self.disconnect_on_quit)
+        self.tray.disconnectOnQuitToggled.connect(
+            lambda on: settings.setValue("disconnect_on_quit", on)
+        )
+
+        dbus_thread.ready.connect(self._on_dbus_ready)
+
+    def _on_dbus_ready(self, client) -> None:
+        manager = ConnectionManager(
+            cli=self.cli,
+            session_client=client,
+            config_client=self.dbus_thread.config_client,
+            thread=self.dbus_thread,
+            auth=self.auth,
+            parent=self.app,
+        )
+        self.manager = manager
+
+        # трей <-> controller
+        self.tray.connectRequested.connect(manager.connect)
+        self.tray.disconnectRequested.connect(manager.disconnect)
+        self.tray.showWindowRequested.connect(self.window.show_window)
+        self.tray.quitRequested.connect(self.quit)
+        manager.stateChanged.connect(
+            lambda name, state: self.tray.set_state(state, name)
+        )
+        manager.configListChanged.connect(
+            lambda cfgs: self.tray.set_configs([c.name for c in cfgs])
+        )
+        manager.notify.connect(self.notifier.notify)
+
+        # окно <-> controller
+        self.window.connectRequested.connect(manager.connect)
+        self.window.disconnectRequested.connect(manager.disconnect)
+        self.window.restartRequested.connect(manager.restart)
+        self.window.importRequested.connect(manager.import_config)
+        self.window.removeRequested.connect(manager.remove_config)
+        manager.stateChanged.connect(self.window.on_state)
+        manager.configListChanged.connect(self.window.on_configs)
+        manager.statsUpdated.connect(self.window.on_stats)
+        manager.error.connect(self.window.on_error)
+
+        # auth-диалог
+        manager.authRequired.connect(self._show_auth_dialog)
+
+        self.tray.setVisible(QSystemTrayIcon.isSystemTrayAvailable())
+        self._make_ipc_server()
+        manager.refresh_configs()
+        if not self.autostart:
+            self.window.show()
+
+    def _show_auth_dialog(self, req) -> None:
+        dlg = AuthDialog(req, self.window)
+        if dlg.exec() == QDialog.Accepted:
+            self.auth.submit(req, dlg.values())
+
+    def _make_ipc_server(self) -> None:
+        server = QLocalServer()
+        if not server.listen(config.SOCKET_NAME):
+            QLocalServer.removeServer(config.SOCKET_NAME)
+            server.listen(config.SOCKET_NAME)
+        server.newConnection.connect(
+            lambda: self.window.show_window()
+            if server.hasPendingConnections() and server.nextPendingConnection()
+            else None
+        )
+        self._ipc_server = server
+
+    def quit(self) -> None:
+        if self.disconnect_on_quit and self.manager is not None:
+            for name in list(self.manager.session_paths()):
+                self.manager.disconnect(name)
+        self.tray.hide()
+        self.dbus_thread.stop()
+        self.dbus_thread.wait(3000)
+        self.app.quit()
+
+
+def _acquire_single_instance() -> bool:
+    """QLockFile; если занят — уведомить первый экземпляр через QLocalSocket."""
+    lock = QLockFile(str(config.LOCK_FILE))
+    if lock.tryLock(100):
+        return True
+    sock = QLocalSocket()
+    sock.connectToServer(config.SOCKET_NAME)
+    if sock.waitForConnected(500):
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(200)
+    return False
+
+
+def main() -> int:
+    if not _acquire_single_instance():
+        return 0
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("ovpn3-gui")
+    app.setOrganizationName("ovpn3-gui")
+    app.setQuitOnLastWindowClosed(False)
+    app.setStyleSheet(QSS)
+
+    dbus_thread = DbusThread()
+    bundle = AppBundle(app, dbus_thread, autostart="--autostart" in sys.argv)
+    dbus_thread.start()
+
+    return app.exec()
